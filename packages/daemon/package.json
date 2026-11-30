@@ -1,0 +1,12 @@
+{
+  "name": "@agy-tg/daemon",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "dependencies": {
+    "@agy-tg/shared": "*",
+    "grammy": "^1.35.0",
+    "ws": "^8.18.0"
+  }
+}

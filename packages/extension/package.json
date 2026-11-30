@@ -1,0 +1,108 @@
+{
+  "name": "antigravity-telegram-remote",
+  "displayName": "Antigravity Telegram Remote",
+  "description": "Remote control Antigravity IDE conversations via Telegram Supergroup Forum Topics.",
+  "version": "0.4.7",
+  "publisher": "johnnydo",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "dependencies": {
+    "@agy-tg/shared": "*",
+    "ws": "^8.18.0"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "agyTgRemote.toggleNotifyOnce",
+        "title": "Toggle Notify-Once",
+        "category": "Agy-TGR"
+      },
+      {
+        "command": "agyTgRemote.openMenu",
+        "title": "Open Control Menu",
+        "category": "Agy-TGR"
+      },
+      {
+        "command": "agyTgRemote.configureSettings",
+        "title": "Configure Telegram Settings",
+        "category": "Agy-TGR"
+      },
+      {
+        "command": "agyTgRemote.setupCdp",
+        "title": "Configure CDP Mode & Shortcut (Step 3)",
+        "category": "Agy-TGR"
+      },
+      {
+        "command": "agyTgRemote.testConnection",
+        "title": "Test Telegram Bot Connection",
+        "category": "Agy-TGR"
+      },
+      {
+        "command": "agyTgRemote.restartDaemon",
+        "title": "Restart Local Daemon",
+        "category": "Agy-TGR"
+      },
+      {
+        "command": "agyTgRemote.openDaemonLog",
+        "title": "Open Daemon Log",
+        "category": "Agy-TGR"
+      }
+    ],
+    "configuration": {
+      "title": "Antigravity Telegram Remote",
+      "properties": {
+        "agyTgRemote.telegramChatId": {
+          "type": "string",
+          "default": "",
+          "description": "Telegram Supergroup Chat ID (with Forum Topics enabled, usually starts with -100)."
+        },
+        "agyTgRemote.telegramUsername": {
+          "type": "string",
+          "default": "",
+          "description": "Your Telegram @username (without @) to mention when Notify-Once is active."
+        },
+        "agyTgRemote.telegramUserId": {
+          "type": "string",
+          "default": "",
+          "description": "Your numeric Telegram User ID (for authorization whitelist & fallback mention)."
+        },
+        "agyTgRemote.activeTimeoutMinutes": {
+          "type": "number",
+          "default": 30,
+          "minimum": 1,
+          "maximum": 1440,
+          "description": "Minutes a Topic stays ACTIVE after /sync or an outbound notification."
+        },
+        "agyTgRemote.pullPageSize": {
+          "type": "number",
+          "default": 8,
+          "minimum": 4,
+          "maximum": 20,
+          "description": "Number of conversations displayed per page in /link_topic."
+        },
+        "agyTgRemote.daemonPort": {
+          "type": "number",
+          "default": 48921,
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "Localhost port used by the singleton Agy-TGR daemon."
+        },
+        "agyTgRemote.cdpPort": {
+          "type": "number",
+          "default": 9222,
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Optional Chrome DevTools Protocol port (set to 0 to disable CDP and always use standard clipboard paste)."
+        }
+      }
+    }
+  }
+}
