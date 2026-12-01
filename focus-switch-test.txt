@@ -1,0 +1,5 @@
+Focus switch accept-guard test file (round 2).
+Created at: 2026-12-01T22:31:06+08:00
+Updated at: 2026-12-01T22:35:03+08:00
+Focus return & modify trigger test.
+Safe to delete.

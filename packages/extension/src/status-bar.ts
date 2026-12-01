@@ -15,7 +15,10 @@ export class StatusBarController implements vscode.Disposable {
     const activeLabel = status.activeTopics > 0 ? ` (${status.activeTopics} active)` : '';
     let menuText: string;
 
-    if (status.pendingBindAvailable) {
+    if (status.servicePaused) {
+      menuText = '$(debug-pause) Agy-TGR (已暫停)';
+      this.menuItem.backgroundColor = undefined;
+    } else if (status.pendingBindAvailable) {
       menuText = '$(key) Agy-TGR (待確認驗證碼)';
       this.menuItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
     } else if (status.botRunning && !status.lobbyBound) {
@@ -36,13 +39,15 @@ export class StatusBarController implements vscode.Disposable {
     }
     this.menuItem.text = menuText;
 
-    const botStateLine = status.botRunning
-      ? status.lobbyBound
-        ? `Telegram Bot: 🟢 Polling (@${status.botUsername || 'connected'}) · 大廳 Topic: ${status.lobbyTopicId ?? 'General'}`
-        : `Telegram Bot: 🟡 已上線 (@${status.botUsername || 'connected'})，僅開放 /whoami 與 /bind_lobby（待完成步驟 2）`
-      : status.botTokenConfigured
-        ? 'Telegram Bot: 🟡 已設定 Token（連線異常或啟動中，請查日誌）'
-        : 'Telegram Bot: ⚪ 尚未設定（點擊進入步驟 1：設定 Bot Token）';
+    const botStateLine = status.servicePaused
+      ? '遠端同步服務: ⏸️ 已手動暫停（Bot Polling 與背景監聽已停止，點擊選單即可恢復）'
+      : status.botRunning
+        ? status.lobbyBound
+          ? `Telegram Bot: 🟢 Polling (@${status.botUsername || 'connected'}) · 大廳 Topic: ${status.lobbyTopicId ?? 'General'}`
+          : `Telegram Bot: 🟡 已上線 (@${status.botUsername || 'connected'})，僅開放 /whoami 與 /bind_lobby（待完成步驟 2）`
+        : status.botTokenConfigured
+          ? 'Telegram Bot: 🟡 已設定 Token（連線異常或啟動中，請查日誌）'
+          : 'Telegram Bot: ⚪ 尚未設定（點擊進入步驟 1：設定 Bot Token）';
 
     const cdpLine = cdpInfo
       ? cdpInfo.port <= 0
@@ -65,8 +70,14 @@ export class StatusBarController implements vscode.Disposable {
   }
 
   renderDisconnected(reason?: string): void {
-    this.menuItem.text = '$(sync~spin) Agy-TGR';
     this.menuItem.backgroundColor = undefined;
+    if (reason === 'cleaned') {
+      this.menuItem.text = '$(circle-slash) Agy-TGR (已清理)';
+      this.menuItem.tooltip =
+        '本機資料與捷徑已徹底清理，現在可直接解除安裝擴展；若需重新啟用，請點此重啟 Daemon 或重新載入視窗。';
+      return;
+    }
+    this.menuItem.text = '$(sync~spin) Agy-TGR';
     this.menuItem.tooltip = reason
       ? `尚未連線本機 Daemon (${reason})，點擊開啟選單或重啟 Daemon`
       : '正在啟動或連線本機 Daemon...';

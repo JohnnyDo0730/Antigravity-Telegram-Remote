@@ -8,6 +8,7 @@ import {
   readExtensionConfig,
   runConfigureWizard,
   runConnectionTest,
+  runResetLocalData,
   runStep3CdpSetup
 } from './settings-ui.js';
 import { StatusBarController } from './status-bar.js';
@@ -16,7 +17,7 @@ let client: DaemonClient | undefined;
 
 export function activate(context: vscode.ExtensionContext): void {
   const pkg = context.extension.packageJSON as { version?: string };
-  const extensionVersion = pkg.version || '0.4.7';
+  const extensionVersion = pkg.version || '0.5.4';
 
   const bridge = new IdeBridge({
     extensionPath: context.extensionPath,
@@ -72,6 +73,19 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       client.toggleNotifyOnce();
     }),
+    vscode.commands.registerCommand('agyTgRemote.toggleRemoteService', () => {
+      if (!client?.isConnected()) {
+        vscode.window.showWarningMessage('尚未連線本機 Daemon，請稍候或重試。');
+        return;
+      }
+      const nextPaused = !client.getLastStatus()?.servicePaused;
+      client.toggleServicePaused(nextPaused);
+      vscode.window.showInformationMessage(
+        nextPaused
+          ? '⏸️ 已暫停 Agy-TGR 遠端同步服務（Telegram Bot 與背景監聽已停止）。'
+          : '▶️ 已恢復 Agy-TGR 遠端同步服務。'
+      );
+    }),
     vscode.commands.registerCommand('agyTgRemote.openMenu', () => {
       if (client) {
         return openControlMenu(context, client, bridge, () => void refreshCdpAndRender());
@@ -108,6 +122,11 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       const doc = await vscode.workspace.openTextDocument(logPath);
       await vscode.window.showTextDocument(doc);
+    }),
+    vscode.commands.registerCommand('agyTgRemote.resetLocalData', () => {
+      if (client) {
+        return runResetLocalData(context, client);
+      }
     }),
     vscode.workspace.onDidChangeConfiguration(async (e) => {
       if (e.affectsConfiguration('agyTgRemote') && client) {

@@ -15,7 +15,7 @@ import { WindowRegistry } from './window-registry.js';
 dns.setDefaultResultOrder('ipv4first');
 net.setDefaultAutoSelectFamily(false);
 
-const DAEMON_VERSION = '0.4.7';
+const DAEMON_VERSION = '0.5.4';
 
 async function main(): Promise<void> {
   const paths = resolveDaemonPaths();
@@ -67,7 +67,22 @@ async function main(): Promise<void> {
       return botEngine.confirmLobbyBind(code);
     },
     onConfigUpdated: () => {
-      void botEngine?.reconfigure();
+      if (!state.isServicePaused()) {
+        void botEngine?.reconfigure();
+      }
+      syncWatcher?.syncSchedule();
+    },
+    onNotifyOnceChanged: () => {
+      syncWatcher?.syncSchedule();
+    },
+    onServicePausedChanged: (paused: boolean) => {
+      if (paused) {
+        syncWatcher?.stop();
+        void botEngine?.stop();
+      } else {
+        syncWatcher?.start();
+        void botEngine?.startIfConfigured().finally(() => syncWatcher?.syncSchedule());
+      }
     },
     onShutdownRequested: () => {
       void shutdown('http_request');
@@ -79,14 +94,20 @@ async function main(): Promise<void> {
     registry,
     logger,
     getStatusSnapshot: () => server.getStatusSnapshot(),
-    onStateChanged: () => server.broadcastStatus()
+    onStateChanged: () => {
+      syncWatcher?.syncSchedule();
+      server.broadcastStatus();
+    }
   });
 
   syncWatcher = new SyncWatcher({
     state,
     bot: botEngine,
     logger,
-    onStateChanged: () => server.broadcastStatus()
+    onStateChanged: () => {
+      syncWatcher?.syncSchedule();
+      server.broadcastStatus();
+    }
   });
 
   const cleanupMetadata = () => {
@@ -157,8 +178,13 @@ async function main(): Promise<void> {
     idleShutdownMs
   });
 
-  syncWatcher.start();
-  await botEngine.startIfConfigured();
+  if (state.isServicePaused()) {
+    logger.info('Daemon started in paused state (Bot & SyncWatcher suspended until resumed)');
+  } else {
+    syncWatcher.start();
+    await botEngine.startIfConfigured();
+    syncWatcher.syncSchedule();
+  }
 
   // Boot grace timer: if spawning window crashes before connecting WS, exit cleanly
   scheduleIdleShutdown(Math.max(idleShutdownMs, 30_000), 'boot_without_clients');

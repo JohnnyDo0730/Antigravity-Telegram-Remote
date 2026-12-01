@@ -2,7 +2,7 @@
   "name": "antigravity-telegram-remote",
   "displayName": "Antigravity Telegram Remote",
   "description": "Remote control Antigravity IDE conversations via Telegram Supergroup Forum Topics.",
-  "version": "0.4.7",
+  "version": "0.5.4",
   "publisher": "johnnydo",
   "engines": {
     "vscode": "^1.85.0"
@@ -23,6 +23,11 @@
       {
         "command": "agyTgRemote.toggleNotifyOnce",
         "title": "Toggle Notify-Once",
+        "category": "Agy-TGR"
+      },
+      {
+        "command": "agyTgRemote.toggleRemoteService",
+        "title": "Pause / Resume Remote Service",
         "category": "Agy-TGR"
       },
       {
@@ -53,6 +58,11 @@
       {
         "command": "agyTgRemote.openDaemonLog",
         "title": "Open Daemon Log",
+        "category": "Agy-TGR"
+      },
+      {
+        "command": "agyTgRemote.resetLocalData",
+        "title": "Reset & Clean Up All Local Data",
         "category": "Agy-TGR"
       }
     ],
@@ -101,6 +111,11 @@
           "minimum": 0,
           "maximum": 65535,
           "description": "Optional Chrome DevTools Protocol port (set to 0 to disable CDP and always use standard clipboard paste)."
+        },
+        "agyTgRemote.remoteModePrompt": {
+          "type": "string",
+          "default": "",
+          "description": "Optional custom prompt text inserted by /remote_mode in Telegram Topics (leave empty to use the built-in default remote mode notice)."
         }
       }
     }

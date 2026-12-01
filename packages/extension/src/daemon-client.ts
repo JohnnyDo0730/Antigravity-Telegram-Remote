@@ -21,6 +21,7 @@ export class DaemonClient extends EventEmitter {
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private disposed = false;
+  private reconnectSuppressed = false;
 
   constructor(
     private readonly options: {
@@ -46,8 +47,13 @@ export class DaemonClient extends EventEmitter {
     return getDaemonPaths().logPath;
   }
 
+  getHomeDir(): string {
+    return getDaemonPaths().homeDir;
+  }
+
   async connect(): Promise<void> {
     if (this.disposed) return;
+    this.reconnectSuppressed = false;
     this.clearTimers();
 
     try {
@@ -87,6 +93,21 @@ export class DaemonClient extends EventEmitter {
   toggleNotifyOnce(value?: boolean): void {
     if (!this.isConnected()) return;
     this.sendMessage({ type: 'state:toggleNotifyOnce', value });
+  }
+
+  toggleServicePaused(value?: boolean): void {
+    if (!this.isConnected()) return;
+    this.sendMessage({ type: 'state:toggleServicePaused', value });
+  }
+
+  async stopAndDetachForCleanup(): Promise<void> {
+    this.reconnectSuppressed = true;
+    this.clearTimers();
+    this.closeSocketOnly();
+    await shutdownDaemon(this.metadata);
+    this.metadata = null;
+    this.lastStatus = null;
+    this.emit('connectionChanged', false, 'cleaned');
   }
 
   pushConfig(patch: Partial<DaemonConfig>): void {
@@ -210,7 +231,7 @@ export class DaemonClient extends EventEmitter {
           this.ws = null;
         }
         this.emit('connectionChanged', false);
-        if (!this.disposed) {
+        if (!this.disposed && !this.reconnectSuppressed) {
           this.scheduleReconnect();
         }
       });
@@ -262,7 +283,7 @@ export class DaemonClient extends EventEmitter {
   }
 
   private scheduleReconnect(): void {
-    if (this.disposed || this.reconnectTimer) return;
+    if (this.disposed || this.reconnectSuppressed || this.reconnectTimer) return;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       void this.connect();

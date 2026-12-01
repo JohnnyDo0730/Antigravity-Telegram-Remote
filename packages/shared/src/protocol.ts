@@ -15,7 +15,15 @@ export type IdeRpcMethod =
   | 'ide:archiveConversation'
   | 'ide:inspectInteraction'
   | 'ide:respondInteraction'
-  | 'ide:inspectPendingReview';
+  | 'ide:inspectPendingReview'
+  | 'ide:listModels'
+  | 'ide:selectModel'
+  | 'ide:listSlashCommands'
+  | 'ide:sendSlashCommand'
+  | 'ide:listSidebarProjects'
+  | 'ide:listUndoCheckpoints'
+  | 'ide:previewUndoCheckpoint'
+  | 'ide:executeUndoCheckpoint';
 
 export interface WindowRegisterMessage {
   type: 'window:register';
@@ -32,6 +40,11 @@ export interface WindowHeartbeatMessage {
 
 export interface ToggleNotifyOnceMessage {
   type: 'state:toggleNotifyOnce';
+  value?: boolean;
+}
+
+export interface ToggleServicePausedMessage {
+  type: 'state:toggleServicePaused';
   value?: boolean;
 }
 
@@ -52,6 +65,7 @@ export type ClientToDaemonMessage =
   | WindowRegisterMessage
   | WindowHeartbeatMessage
   | ToggleNotifyOnceMessage
+  | ToggleServicePausedMessage
   | UpdateConfigMessage
   | RpcResponseMessage;
 

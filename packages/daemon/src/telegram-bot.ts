@@ -8,9 +8,19 @@ import type {
   DaemonStatusSnapshot,
   InteractionRespondResult,
   InteractionResponseAction,
+  ModelListResult,
+  ModelMenuItem,
+  ModelSelectResult,
   PendingInteractionCard,
   PendingLobbyBindInfo,
-  TopicBinding
+  SidebarProjectsResult,
+  SlashCommandItem,
+  SlashCommandListResult,
+  TopicBinding,
+  UndoCheckpointItem,
+  UndoExecuteResult,
+  UndoListResult,
+  UndoPreviewResult
 } from '@agy-tg/shared';
 import {
   TELEGRAM_SAFE_HTML_LIMIT,
@@ -30,6 +40,7 @@ import {
   inferWorkspaceFromTranscript,
   readTranscriptEvents,
   readTranscriptTurns,
+  resolveWorkspaceForProjectName,
   type TranscriptTurn,
   type TurnChangesSummary
 } from './transcript.js';
@@ -89,6 +100,65 @@ interface DeleteConfirmEntry {
   title: string;
   createdAt: number;
 }
+
+interface ModelSession {
+  sessionId: string;
+  topicId: number;
+  conversationId: string;
+  currentModel: string;
+  models: ModelMenuItem[];
+  createdAt: number;
+}
+
+interface SlashCmdSession {
+  sessionId: string;
+  topicId: number;
+  conversationId: string;
+  commands: SlashCommandItem[];
+  pageSize: number;
+  createdAt: number;
+}
+
+interface PendingAgentCmdState {
+  commandName: string;
+  description: string;
+  createdAt: number;
+}
+
+interface PendingRemoteNoteState {
+  mode: 'remote' | 'desktop';
+  text: string;
+  createdAt: number;
+}
+
+interface UndoListSession {
+  sessionId: string;
+  topicId: number;
+  conversationId: string;
+  items: UndoCheckpointItem[];
+  createdAt: number;
+}
+
+interface UndoConfirmEntry {
+  key: string;
+  topicId: number;
+  conversationId: string;
+  item: UndoCheckpointItem;
+  hasFileChanges: boolean;
+  affectedFiles: string[];
+  createdAt: number;
+}
+
+const DEFAULT_REMOTE_MODE_PROMPT =
+  '[遠端模式說明]\n' +
+  '我目前是透過手機 Telegram 遠端操作本機 Antigravity IDE，人不在電腦前：\n' +
+  '- 目前可以做：文字討論、讀寫與修改程式碼、執行終端指令、點擊指令審核／提問按鈕、檢視 Diff 與 Accept / Reject。\n' +
+  '- 目前不方便做：操作瀏覽器或 IDE 以外的桌面視窗、手動重啟 IDE 或重新打包／安裝擴展（重啟會中斷目前的遠端連線）、進行需要本機 GUI 視覺操作或拖曳的步驟。\n' +
+  '- 若有需要回電腦才能驗證或手動執行的項目，請記錄為待測／待辦項目即可，不要要求我現在立刻重啟或操作本機視窗。';
+
+const DEFAULT_DESKTOP_MODE_PROMPT =
+  '[操作模式更新]\n' +
+  '我目前已回到電腦前直接操作 Antigravity IDE，先前的遠端操作限制已解除，可以正常執行本機視窗操作、重新打包／重載擴展與手動測試。';
 
 interface ProgressTracker {
   messageId: number;
@@ -165,6 +235,12 @@ export class TelegramBotEngine {
   private readonly activeInteractionByTopic = new Map<number, string>();
   private readonly pendingWriteInByTopic = new Map<number, PendingWriteInState>();
   private readonly deleteConfirmCache = new Map<string, DeleteConfirmEntry>();
+  private readonly modelSessions = new Map<string, ModelSession>();
+  private readonly slashCmdSessions = new Map<string, SlashCmdSession>();
+  private readonly pendingAgentCmdByTopic = new Map<number, PendingAgentCmdState>();
+  private readonly pendingRemoteNoteByTopic = new Map<number, PendingRemoteNoteState>();
+  private readonly undoSessions = new Map<string, UndoListSession>();
+  private readonly undoConfirmCache = new Map<string, UndoConfirmEntry>();
   private pendingLobbyBind: PendingLobbyBindInfo | null = null;
 
   constructor(private readonly opts: TelegramBotEngineOptions) {}
@@ -237,9 +313,13 @@ export class TelegramBotEngine {
           { command: 'alias', description: '[大廳] 設定或重設專案名稱別名' },
           { command: 'list', description: '[大廳] 查看各 Topic 同步狀態' },
           { command: 'status', description: '[大廳] 查看本機 Daemon 與 IDE 狀態' },
-          { command: 'sync', description: '[對話] 同步最近 1~10 輪對話並進入 ACTIVE' },
+          { command: 'sync', description: '[對話] 同步最新對話並進入 ACTIVE' },
+          { command: 'model', description: '[對話] 切換目前使用的模型與思考程度' },
+          { command: 'agent_cmd', description: '[對話] 選擇 Antigravity 原生 / 指令並套用至下則訊息' },
+          { command: 'remote_mode', description: '[對話] 帶入遠端／回電腦操作提示詞給 Agent' },
           { command: 'notify', description: '[對話] 切換 Notify-Once 強制通知標籤' },
           { command: 'diff', description: '[對話] 檢視專案變更並確認/還原' },
+          { command: 'undo', description: '[對話] 選擇還原點退回先前的對話與檔案變更' },
           { command: 'stop', description: '[對話] 中斷執行中的 Agent' },
           { command: 'idle', description: '[對話] 手動切回 IDLE 靜音模式' },
           { command: 'unlink_topic', description: '[對話] 解除同步並刪除此 Topic（保留本機對話）' },
@@ -550,18 +630,22 @@ export class TelegramBotEngine {
       const threadId = ctx.message?.message_thread_id;
       await this.sendHtml(
         threadId,
-        `<b>Antigravity Telegram Remote 指令一覽</b>\n\n` +
+        `<b>Antigravity-Telegram-Remote (Agy-TGR) 指令一覽</b>\n\n` +
           `<b>📌 #控制大廳 專用</b>\n` +
-          `• <code>/link_topic [關鍵字]</code> — 從本機既有對話建立新 Topic\n` +
-          `• <code>/new_topic [專案] [提示詞]</code> — 遠端新增對話\n` +
-          `• <code>/alias [專案] [新別名]</code> — 設定或重設專案名稱別名\n` +
+          `• <code>/link_topic</code> — 選擇本機既有對話連結成新 Topic\n` +
+          `• <code>/new_topic</code> — 選擇專案遠端建立全新對話\n` +
+          `• <code>/alias</code> — 選擇專案設定或重設簡短別名\n` +
           `• <code>/list</code> — 查看所有 Topic 同步狀態\n` +
           `• <code>/status</code> — 查看 Daemon 與 IDE 連線資訊\n\n` +
           `<b>💬 對話 Topic 專用</b>\n` +
-          `• 直接傳文字／圖片 — 送入對應 Antigravity 對話並進入 ACTIVE\n` +
-          `• <code>/sync [輪數]</code> — 同步最近 1~10 輪對話（預設 1 輪）並進入 ACTIVE\n` +
+          `• 直接傳文字／圖片 — 送入對應對話並進入 ACTIVE\n` +
+          `• <code>/sync</code> — 同步最新對話並進入 ACTIVE\n` +
+          `• <code>/model</code> — 互動切換目前使用的模型與思考程度\n` +
+          `• <code>/agent_cmd</code> — 選擇 Antigravity 原生 / 指令（如 /btw、/compact）\n` +
+          `• <code>/remote_mode</code> — 插入遠端／回電腦操作模式提示詞給 Agent\n` +
           `• <code>/notify</code> — 切換 Notify-Once（與 IDE 狀態列同步）\n` +
-          `• <code>/diff</code> — 檢視專案程式更動與 Accept/Reject 按鈕\n` +
+          `• <code>/diff</code> — 檢視本輪程式更動與 Accept/Reject 按鈕\n` +
+          `• <code>/undo</code> — 選擇還原點退回先前的對話與檔案變更（附預覽與二次確認）\n` +
           `• <code>/stop</code> — 中斷執行中的 Agent\n` +
           `• <code>/idle</code> — 手動切回 IDLE 靜音模式\n` +
           `• <code>/unlink_topic</code> — 解除同步並刪除此 Topic（保留本機對話）\n` +
@@ -730,6 +814,34 @@ export class TelegramBotEngine {
       await this.handleDeleteTopicCommand(topic.topicId);
     });
 
+    bot.command('model', async (ctx) => {
+      const threadId = ctx.message?.message_thread_id;
+      const topic = await this.ensureTopicOnly(threadId);
+      if (!topic) return;
+      await this.handleModelCommand(topic.topicId);
+    });
+
+    bot.command('agent_cmd', async (ctx) => {
+      const threadId = ctx.message?.message_thread_id;
+      const topic = await this.ensureTopicOnly(threadId);
+      if (!topic) return;
+      await this.handleAgentCmdCommand(topic.topicId);
+    });
+
+    bot.command('remote_mode', async (ctx) => {
+      const threadId = ctx.message?.message_thread_id;
+      const topic = await this.ensureTopicOnly(threadId);
+      if (!topic) return;
+      await this.handleRemoteModeCommand(topic.topicId);
+    });
+
+    bot.command('undo', async (ctx) => {
+      const threadId = ctx.message?.message_thread_id;
+      const topic = await this.ensureTopicOnly(threadId);
+      if (!topic) return;
+      await this.handleUndoCommand(topic.topicId);
+    });
+
     // Inline Keyboard callback router
     bot.on('callback_query:data', async (ctx) => {
       const data = ctx.callbackQuery.data;
@@ -784,6 +896,22 @@ export class TelegramBotEngine {
           await this.handleDeleteTopicCallback(ctx, data);
           return;
         }
+        if (data.startsWith('mdl:')) {
+          await this.handleModelCallback(ctx, data);
+          return;
+        }
+        if (data.startsWith('acmd:')) {
+          await this.handleAgentCmdCallback(ctx, data);
+          return;
+        }
+        if (data.startsWith('rmode:')) {
+          await this.handleRemoteModeCallback(ctx, data);
+          return;
+        }
+        if (data.startsWith('undo:')) {
+          await this.handleUndoCallback(ctx, data);
+          return;
+        }
       } catch (err) {
         await ctx.answerCallbackQuery({
           text: `操作失敗: ${err instanceof Error ? err.message.slice(0, 120) : 'unknown'}`,
@@ -828,7 +956,21 @@ export class TelegramBotEngine {
         return;
       }
 
-      await this.forwardUserPromptToIde(topic, text);
+      let outboundText = text;
+      const pendingRemoteNote = this.pendingRemoteNoteByTopic.get(threadId);
+      if (pendingRemoteNote && Date.now() - pendingRemoteNote.createdAt < 5 * 60_000) {
+        this.pendingRemoteNoteByTopic.delete(threadId);
+        outboundText = `${pendingRemoteNote.text}\n\n---\n[用戶輸入]\n${text}`;
+      }
+
+      const pendingAgentCmd = this.pendingAgentCmdByTopic.get(threadId);
+      if (pendingAgentCmd && Date.now() - pendingAgentCmd.createdAt < 5 * 60_000) {
+        this.pendingAgentCmdByTopic.delete(threadId);
+        await this.forwardSlashCommandToIde(topic, pendingAgentCmd.commandName, outboundText);
+        return;
+      }
+
+      await this.forwardUserPromptToIde(topic, outboundText);
     });
 
     // Handle inbound photos in bound topics (download -> brain scratch -> prompt Agent read_file)
@@ -939,34 +1081,89 @@ export class TelegramBotEngine {
     }
   }
 
+  private async fetchSidebarProjectMap(): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    if (this.opts.registry.getCount() === 0) return map;
+    try {
+      const res = (await this.opts.registry.callWindowRpc(
+        'ide:listSidebarProjects',
+        {},
+        { timeoutMs: 4000 }
+      )) as SidebarProjectsResult | undefined;
+      if (res?.available && Array.isArray(res.items)) {
+        for (const item of res.items) {
+          if (item.conversationId && item.projectName) {
+            map.set(item.conversationId, item.projectName.trim());
+          }
+        }
+      }
+    } catch {
+      // Optional CDP sidebar adapter unavailable — gracefully fall back to heuristic consensus
+    }
+    return map;
+  }
+
   /**
-   * Computes a majority-vote workspace consensus per Antigravity `projectId` across all listed conversations.
-   * This prevents a single conversation mentioning another repo from hijacking its own label or corrupting projectId mappings.
+   * Resolves `projectId -> { originalProjectName, workspacePath }` across all listed conversations.
+   * Priority 1: Authoritative project names read from Antigravity's own sidebar via CDP, matched
+   * against real editor workspaces (`storage.json` + open IDE windows).
+   * Priority 2: Majority-vote transcript consensus fallback (when CDP is disabled or conversation
+   * is not currently present in the sidebar).
    */
   private buildProjectConsensus(
     conversations: ConversationRecord[],
-    allWorkspaces: string[]
-  ): Map<string, { workspacePath: string; originalProjectName: string }> {
-    const votesByProject = new Map<string, Map<string, number>>();
+    allWorkspaces: string[],
+    sidebarByConvId?: Map<string, string>
+  ): Map<string, { workspacePath?: string; originalProjectName: string }> {
+    const consensus = new Map<string, { workspacePath?: string; originalProjectName: string }>();
+    const authoritativeNameByPid = new Map<string, string>();
+    const convsByPid = new Map<string, ConversationRecord[]>();
 
     for (const conv of conversations) {
       const pid = conv.metadata?.projectId;
       if (!pid) continue;
-      const convVotes = extractWorkspaceVotesFromTranscript(conv.id, allWorkspaces);
-      if (convVotes.size === 0) continue;
-
-      let bucket = votesByProject.get(pid);
-      if (!bucket) {
-        bucket = new Map<string, number>();
-        votesByProject.set(pid, bucket);
+      let list = convsByPid.get(pid);
+      if (!list) {
+        list = [];
+        convsByPid.set(pid, list);
       }
-      for (const [wp, score] of convVotes.entries()) {
-        bucket.set(wp, (bucket.get(wp) ?? 0) + score);
+      list.push(conv);
+
+      const sidebarName = sidebarByConvId?.get(conv.id);
+      if (sidebarName && !authoritativeNameByPid.has(pid)) {
+        authoritativeNameByPid.set(pid, sidebarName);
       }
     }
 
-    const consensus = new Map<string, { workspacePath: string; originalProjectName: string }>();
-    for (const [pid, bucket] of votesByProject.entries()) {
+    const collectVotesForProject = (convs: ConversationRecord[]): Map<string, number> => {
+      const bucket = new Map<string, number>();
+      for (const conv of convs) {
+        const convVotes = extractWorkspaceVotesFromTranscript(conv.id, allWorkspaces);
+        for (const [wp, score] of convVotes.entries()) {
+          bucket.set(wp, (bucket.get(wp) ?? 0) + score);
+        }
+      }
+      return bucket;
+    };
+
+    // 1. Authoritative CDP sidebar project names
+    for (const [pid, exactName] of authoritativeNameByPid.entries()) {
+      const exactMatches = allWorkspaces.filter((wp) => path.basename(wp) === exactName);
+      let workspacePath: string | undefined;
+      if (exactMatches.length === 1) {
+        workspacePath = exactMatches[0];
+      } else {
+        const votes = collectVotesForProject(convsByPid.get(pid) ?? []);
+        workspacePath = resolveWorkspaceForProjectName(exactName, allWorkspaces, votes);
+      }
+      consensus.set(pid, { workspacePath, originalProjectName: exactName });
+      this.opts.state.upsertProject(pid, workspacePath || '', exactName);
+    }
+
+    // 2. Fallback: transcript majority-vote consensus for projectIds not seen in sidebar
+    for (const [pid, convs] of convsByPid.entries()) {
+      if (consensus.has(pid)) continue;
+      const bucket = collectVotesForProject(convs);
       let bestPath: string | null = null;
       let bestScore = 0;
       for (const [wp, score] of bucket.entries()) {
@@ -985,6 +1182,27 @@ export class TelegramBotEngine {
     return consensus;
   }
 
+  private async refreshKnownProjectsFromIde(): Promise<void> {
+    if (this.opts.registry.getCount() === 0) return;
+    try {
+      const [listRes, sidebarByConvId] = await Promise.all([
+        this.opts.registry.callWindowRpc(
+          'ide:listConversations',
+          { pageSize: 100, includeArchived: false },
+          { timeoutMs: 5000 }
+        ) as Promise<{ conversations?: ConversationRecord[] }>,
+        this.fetchSidebarProjectMap()
+      ]);
+      const conversations = listRes?.conversations ?? [];
+      if (conversations.length > 0) {
+        const allWorkspaces = this.getAllKnownWorkspacePaths();
+        this.buildProjectConsensus(conversations, allWorkspaces, sidebarByConvId);
+      }
+    } catch {
+      // Best-effort refresh; fall back to cached sync_map projects
+    }
+  }
+
   private getAllKnownWorkspacePaths(): string[] {
     const openWorkspaces = this.opts.registry.listInfo().flatMap((w) => w.workspacePaths);
     const editorWorkspaces = discoverEditorWorkspaces();
@@ -993,15 +1211,33 @@ export class TelegramBotEngine {
 
   private resolveProjectInfo(
     conv: ConversationRecord,
-    consensus?: Map<string, { workspacePath: string; originalProjectName: string }>
+    consensus?: Map<string, { workspacePath?: string; originalProjectName: string }>,
+    sidebarByConvId?: Map<string, string>,
+    allWorkspacesOverride?: string[]
   ): {
     projectName: string;
     originalProjectName: string;
     workspacePath?: string;
   } {
     const projectId = conv.metadata?.projectId;
+    const allWorkspaces = allWorkspacesOverride ?? this.getAllKnownWorkspacePaths();
 
-    // 1. Highest priority: projectId majority-vote consensus across all conversations in that project
+    // 1. Highest priority: direct CDP sidebar project name for this exact conversation
+    const sidebarExactName = sidebarByConvId?.get(conv.id);
+    if (sidebarExactName) {
+      const consensusHit = projectId ? consensus?.get(projectId) : undefined;
+      const workspacePath =
+        (consensusHit && consensusHit.originalProjectName === sidebarExactName ? consensusHit.workspacePath : undefined) ??
+        resolveWorkspaceForProjectName(sidebarExactName, allWorkspaces);
+      const displayName = this.opts.state.getProjectDisplayName(sidebarExactName, workspacePath, projectId);
+      return {
+        projectName: displayName,
+        originalProjectName: sidebarExactName,
+        workspacePath
+      };
+    }
+
+    // 2. ProjectId consensus (authoritative sidebar via sibling conversation, or transcript majority vote)
     if (projectId && consensus?.has(projectId)) {
       const hit = consensus.get(projectId)!;
       const displayName = this.opts.state.getProjectDisplayName(
@@ -1016,9 +1252,7 @@ export class TelegramBotEngine {
       };
     }
 
-    const allWorkspaces = this.getAllKnownWorkspacePaths();
-
-    // 2. Fallback: structured per-conversation transcript inference
+    // 3. Fallback: structured per-conversation transcript inference
     const inferred = inferWorkspaceFromTranscript(conv.id, allWorkspaces);
     if (inferred) {
       if (projectId) {
@@ -1036,18 +1270,18 @@ export class TelegramBotEngine {
       };
     }
 
-    // 3. Fallback: cached projectId mapping (only if non-duplicate)
+    // 4. Fallback: cached projectId mapping (only if non-duplicate)
     const known = this.opts.state.getProject(projectId);
     if (known) {
-      const sameWorkspaceCount = this.opts.state
-        .listProjects()
-        .filter((p) => p.workspacePath === known.workspacePath).length;
+      const sameWorkspaceCount = known.workspacePath
+        ? this.opts.state.listProjects().filter((p) => p.workspacePath === known.workspacePath).length
+        : 1;
       if (sameWorkspaceCount === 1) {
         const displayName = this.opts.state.getProjectDisplayName(known.name, known.workspacePath, projectId);
         return {
           projectName: displayName,
           originalProjectName: known.name,
-          workspacePath: known.workspacePath
+          workspacePath: known.workspacePath || undefined
         };
       }
     }
@@ -1110,11 +1344,15 @@ export class TelegramBotEngine {
   private async handlePullCommand(threadId: number | undefined, filter: string): Promise<void> {
     await this.pruneDeletedTopics();
     let listRes: { conversations?: ConversationRecord[] };
+    let sidebarByConvId: Map<string, string>;
     try {
-      listRes = (await this.opts.registry.callWindowRpc('ide:listConversations', {
-        pageSize: 100,
-        includeArchived: false
-      })) as { conversations?: ConversationRecord[] };
+      [listRes, sidebarByConvId] = await Promise.all([
+        this.opts.registry.callWindowRpc('ide:listConversations', {
+          pageSize: 100,
+          includeArchived: false
+        }) as Promise<{ conversations?: ConversationRecord[] }>,
+        this.fetchSidebarProjectMap()
+      ]);
     } catch (err) {
       await this.sendHtml(
         threadId,
@@ -1143,11 +1381,16 @@ export class TelegramBotEngine {
     }
 
     const allWorkspaces = this.getAllKnownWorkspacePaths();
-    const projectConsensus = this.buildProjectConsensus(conversations, allWorkspaces);
+    const projectConsensus = this.buildProjectConsensus(conversations, allWorkspaces, sidebarByConvId);
 
     const items: PullItem[] = filtered
       .map((conv) => {
-        const { projectName, originalProjectName, workspacePath } = this.resolveProjectInfo(conv, projectConsensus);
+        const { projectName, originalProjectName, workspacePath } = this.resolveProjectInfo(
+          conv,
+          projectConsensus,
+          sidebarByConvId,
+          allWorkspaces
+        );
         const rawTitle = (conv.annotations?.title || conv.state?.summary || conv.id.slice(0, 8))
           .replace(/\s+/g, ' ')
           .trim();
@@ -1239,7 +1482,7 @@ export class TelegramBotEngine {
       `✅ 已綁定本機對話 <b>[${escapeHtml(projectName)}] ${escapeHtml(title)}</b>\n` +
         `• Conversation ID: <code>${conv.id}</code>\n` +
         `• 目前狀態: 💤 <b>IDLE</b>（預設靜音不洗版）\n\n` +
-        `輸入 <code>/sync [輪數]</code> 同步對話並進入 ACTIVE，或直接在此傳訊息給 Agent！`
+        `輸入 <code>/sync</code> 同步最新對話並進入 ACTIVE，或直接在此傳訊息給 Agent！`
     );
 
     // Auto-sync the latest 1 turn snapshot while keeping the Topic IDLE
@@ -1260,13 +1503,15 @@ export class TelegramBotEngine {
   private getKnownProjects(): KnownProjectItem[] {
     const list: KnownProjectItem[] = [];
     const seenPaths = new Set<string>();
+    const seenNames = new Set<string>();
 
     for (const p of this.opts.state.listProjects()) {
-      seenPaths.add(p.workspacePath);
-      const alias = this.opts.state.getProjectAlias(p.name, p.workspacePath, p.projectId);
+      if (p.workspacePath) seenPaths.add(p.workspacePath);
+      if (p.name) seenNames.add(p.name);
+      const alias = this.opts.state.getProjectAlias(p.name, p.workspacePath || undefined, p.projectId);
       list.push({
         projectId: p.projectId,
-        workspacePath: p.workspacePath,
+        workspacePath: p.workspacePath || undefined,
         originalName: p.name,
         projectName: alias || p.name,
         alias
@@ -1274,9 +1519,10 @@ export class TelegramBotEngine {
     }
     for (const win of this.opts.registry.listInfo()) {
       for (const wp of win.workspacePaths) {
-        if (!seenPaths.has(wp)) {
+        const originalName = path.basename(wp);
+        if (!seenPaths.has(wp) && !seenNames.has(originalName)) {
           seenPaths.add(wp);
-          const originalName = path.basename(wp);
+          seenNames.add(originalName);
           const alias = this.opts.state.getProjectAlias(originalName, wp);
           list.push({
             workspacePath: wp,
@@ -1291,6 +1537,7 @@ export class TelegramBotEngine {
   }
 
   private async handleAddCommand(threadId: number | undefined, userId: number, args: string): Promise<void> {
+    await this.refreshKnownProjectsFromIde();
     const projects = this.getKnownProjects();
 
     // One-shot syntax: /new_topic <projectNameOrIndex> <initial prompt>
@@ -1342,7 +1589,7 @@ export class TelegramBotEngine {
 
     await this.sendHtml(
       threadId,
-      `<b>➕ 選擇要新增對話的專案</b>\n\n${lines.join('\n')}\n\n點擊下方編號，或直接輸入：\n<code>/new_topic 1 第一筆Prompt</code>`,
+      `<b>➕ 選擇要新增對話的專案</b>\n\n${lines.join('\n')}\n\n請點擊下方對應編號繼續：`,
       kb
     );
     // Clear stale pending states
@@ -1375,6 +1622,7 @@ export class TelegramBotEngine {
   }
 
   private async handleAliasCommand(threadId: number | undefined, userId: number, args: string): Promise<void> {
+    await this.refreshKnownProjectsFromIde();
     const projects = this.getKnownProjects();
 
     // One-shot syntax: /alias <projectNameOrIndex> <newAlias | - | reset>
@@ -1432,7 +1680,7 @@ export class TelegramBotEngine {
 
     await this.sendHtml(
       threadId,
-      `<b>🏷️ 選擇要設定別名的專案</b>\n\n${lines.join('\n')}\n\n點擊下方編號，或直接輸入：\n<code>/alias 1 專案別名</code>（輸入 <code>-</code> 可還原原名）`,
+      `<b>🏷️ 選擇要設定別名的專案</b>\n\n${lines.join('\n')}\n\n請點擊下方對應編號繼續：`,
       kb
     );
     this.pendingAliasByUser.delete(userId);
@@ -1507,6 +1755,8 @@ export class TelegramBotEngine {
     this.clearProgressMessage(targetTopicId);
     this.activeInteractionByTopic.delete(targetTopicId);
     this.pendingWriteInByTopic.delete(targetTopicId);
+    this.pendingAgentCmdByTopic.delete(targetTopicId);
+    this.pendingRemoteNoteByTopic.delete(targetTopicId);
     this.opts.state.removeTopic(targetTopicId);
     this.opts.onStateChanged();
 
@@ -1660,6 +1910,8 @@ export class TelegramBotEngine {
     this.clearProgressMessage(entry.topicId);
     this.activeInteractionByTopic.delete(entry.topicId);
     this.pendingWriteInByTopic.delete(entry.topicId);
+    this.pendingAgentCmdByTopic.delete(entry.topicId);
+    this.pendingRemoteNoteByTopic.delete(entry.topicId);
     this.opts.state.removeTopic(entry.topicId);
     this.opts.onStateChanged();
 
@@ -1748,6 +2000,11 @@ export class TelegramBotEngine {
       this.opts.state.recordTgPrompt(created.message_thread_id, initialPrompt);
       this.opts.onStateChanged();
 
+      // Best-effort: bring the new conversation to foreground so CDP approval/review polling aligns immediately
+      void this.opts.registry
+        .callWindowRpc('ide:openConversation', { conversationId: conv.id }, { workspacePath: proj.workspacePath, timeoutMs: 4000 })
+        .catch(() => undefined);
+
       await this.sendHtml(
         created.message_thread_id,
         `🚀 已建立新對話並進入 <b>ACTIVE</b> 同步（${mins} 分鐘）\n` +
@@ -1828,6 +2085,18 @@ export class TelegramBotEngine {
     this.opts.onStateChanged();
     if (wasIdle) {
       await this.updateTopicTitle(topic);
+    }
+
+    // Best-effort: switch IDE chat pane to the synced conversation so CDP polling aligns immediately
+    if (this.opts.registry.getCount() > 0) {
+      const workspacePath = this.resolveWorkspacePath(topic);
+      void this.opts.registry
+        .callWindowRpc(
+          'ide:openConversation',
+          { conversationId: topic.conversationId },
+          { workspacePath, timeoutMs: 4000 }
+        )
+        .catch(() => undefined);
     }
 
     if (fullRead.turns.length === 0) {
@@ -2027,10 +2296,10 @@ export class TelegramBotEngine {
         const workspacePath = this.resolveWorkspacePath(topic);
         const probe = (await this.opts.registry.callWindowRpc(
           'ide:inspectPendingReview',
-          {},
+          { conversationId: topic.conversationId },
           { workspacePath, timeoutMs: 2500 }
-        )) as { available?: boolean; hasPending?: boolean } | undefined;
-        sawBar = Boolean(probe?.available && probe?.hasPending);
+        )) as { available?: boolean; hasPending?: boolean; skippedBusy?: boolean; skippedMismatch?: boolean } | undefined;
+        sawBar = Boolean(probe?.available && !probe.skippedBusy && !probe.skippedMismatch && probe?.hasPending);
       } catch {
         sawBar = false;
       }
@@ -2059,18 +2328,22 @@ export class TelegramBotEngine {
     }
 
     const workspacePath = this.resolveWorkspacePath(topic);
-    let probe: { available?: boolean; hasPending?: boolean } | undefined;
+    let probe:
+      | { available?: boolean; hasPending?: boolean; skippedBusy?: boolean; skippedMismatch?: boolean }
+      | undefined;
     try {
       probe = (await this.opts.registry.callWindowRpc(
         'ide:inspectPendingReview',
-        {},
+        { conversationId: topic.conversationId },
         { workspacePath, timeoutMs: 2500 }
-      )) as { available?: boolean; hasPending?: boolean } | undefined;
+      )) as
+        | { available?: boolean; hasPending?: boolean; skippedBusy?: boolean; skippedMismatch?: boolean }
+        | undefined;
     } catch {
       return;
     }
 
-    if (!probe?.available) return;
+    if (!probe?.available || probe.skippedBusy || probe.skippedMismatch) return;
     if (probe.hasPending) {
       active.sawIdeReviewBar = true;
       return;
@@ -2159,7 +2432,7 @@ export class TelegramBotEngine {
     }
 
     const method = action === 'accept' ? 'ide:acceptAllChanges' : 'ide:rejectAllChanges';
-    await this.opts.registry.callWindowRpc(method, {}, { workspacePath });
+    await this.opts.registry.callWindowRpc(method, { conversationId: topic.conversationId }, { workspacePath });
 
     if (Number.isFinite(turnLine)) {
       this.opts.state.markTurnReviewed(targetTopicId, turnLine, action === 'accept' ? 'accepted' : 'rejected');
@@ -2220,18 +2493,22 @@ export class TelegramBotEngine {
       return;
     }
 
-    let res: { available?: boolean; card?: PendingInteractionCard | null } | undefined;
+    let res:
+      | { available?: boolean; card?: PendingInteractionCard | null; skippedBusy?: boolean; skippedMismatch?: boolean }
+      | undefined;
     try {
       res = (await this.opts.registry.callWindowRpc(
         'ide:inspectInteraction',
         { conversationId: topic.conversationId },
         { workspacePath, timeoutMs: 3000 }
-      )) as { available?: boolean; card?: PendingInteractionCard | null } | undefined;
+      )) as
+        | { available?: boolean; card?: PendingInteractionCard | null; skippedBusy?: boolean; skippedMismatch?: boolean }
+        | undefined;
     } catch {
       return;
     }
 
-    if (!res?.available) return;
+    if (!res?.available || res.skippedBusy || res.skippedMismatch) return;
     const card = res.card ?? null;
 
     // Case 1: No card visible in IDE now -> if Telegram had an unresolved card, user handled it on desktop!
@@ -2588,6 +2865,1000 @@ export class TelegramBotEngine {
     }
   }
 
+  private renderModelListView(session: ModelSession): { html: string; kb: InlineKeyboard } {
+    const kb = new InlineKeyboard();
+    const lines = session.models.map((m, idx) => {
+      kb.text(`${idx + 1}`, `mdl:pick:${session.sessionId}:${idx}`);
+      if ((idx + 1) % 4 === 0 && idx + 1 < session.models.length) {
+        kb.row();
+      }
+      const effortSummary =
+        m.subOptions.length > 0
+          ? ` <i>(${escapeHtml(m.subOptions.map((s) => s.label).join(' / '))})</i>`
+          : '';
+      const activeBadge =
+        session.currentModel &&
+        session.currentModel.toLowerCase().startsWith(m.displayName.toLowerCase())
+          ? ' ✅'
+          : '';
+      return `<b>${idx + 1}.</b> <b>${escapeHtml(m.displayName)}</b>${activeBadge}${effortSummary}`;
+    });
+
+    const html =
+      `<b>🤖 切換模型（步驟 1/2：選擇模型）</b>\n` +
+      `目前模型：<code>${escapeHtml(session.currentModel || '未知')}</code>\n\n` +
+      `${lines.join('\n')}\n\n` +
+      `點擊下方編號選擇模型：`;
+
+    return { html, kb };
+  }
+
+  private async handleModelCommand(topicId: number): Promise<void> {
+    const topic = this.opts.state.getTopicById(topicId);
+    if (!topic) {
+      await this.sendHtml(topicId, '此 Topic 尚未綁定任何 Antigravity 對話。');
+      return;
+    }
+
+    const workspacePath = this.resolveWorkspacePath(topic);
+    let res: ModelListResult | undefined;
+    try {
+      res = (await this.opts.registry.callWindowRpc(
+        'ide:listModels',
+        { conversationId: topic.conversationId },
+        { workspacePath, timeoutMs: 15_000 }
+      )) as ModelListResult | undefined;
+    } catch (err) {
+      await this.sendHtml(
+        topicId,
+        `❌ 無法讀取模型清單：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`
+      );
+      return;
+    }
+
+    if (!res?.available || res.models.length === 0) {
+      await this.sendHtml(
+        topicId,
+        `⚠️ ${escapeHtml(res?.error || '無法取得可用模型清單（請確認已啟用 CDP 模式且聊天面板已開啟）')}`
+      );
+      return;
+    }
+
+    const now = Date.now();
+    for (const [k, s] of this.modelSessions.entries()) {
+      if (now - s.createdAt > 15 * 60_000) this.modelSessions.delete(k);
+    }
+
+    const sessionId = crypto.randomBytes(3).toString('hex');
+    const session: ModelSession = {
+      sessionId,
+      topicId,
+      conversationId: topic.conversationId,
+      currentModel: res.currentModel,
+      models: res.models,
+      createdAt: now
+    };
+    this.modelSessions.set(sessionId, session);
+
+    const { html, kb } = this.renderModelListView(session);
+    await this.sendHtml(topicId, html, kb);
+  }
+
+  private async handleModelCallback(ctx: Context, data: string): Promise<void> {
+    const parts = data.split(':');
+    const subAction = parts[1];
+    const sessionId = parts[2];
+    const session = sessionId ? this.modelSessions.get(sessionId) : undefined;
+    if (!session) {
+      await ctx.answerCallbackQuery({ text: '模型選單已過期，請重新輸入 /model', show_alert: true });
+      return;
+    }
+
+    if (subAction === 'back') {
+      const { html, kb } = this.renderModelListView(session);
+      await ctx.answerCallbackQuery();
+      await ctx.editMessageText(html, {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        reply_markup: kb
+      });
+      return;
+    }
+
+    const topic = this.opts.state.getTopicById(session.topicId);
+    const workspacePath = topic ? this.resolveWorkspacePath(topic) : undefined;
+
+    if (subAction === 'pick') {
+      const modelIdx = Number(parts[3]);
+      const model = session.models[modelIdx];
+      if (!model) {
+        await ctx.answerCallbackQuery({ text: '選項無效，請重新輸入 /model', show_alert: true });
+        return;
+      }
+
+      if (model.subOptions.length > 0) {
+        const kb = new InlineKeyboard();
+        model.subOptions.forEach((opt, i) => {
+          const mark = opt.active ? ' ✓' : '';
+          kb.text(`${opt.label}${mark}`, `mdl:set:${session.sessionId}:${modelIdx}:${i}`);
+          if ((i + 1) % 2 === 0 && i + 1 < model.subOptions.length) {
+            kb.row();
+          }
+        });
+        kb.row().text('⬅️ 返回模型清單', `mdl:back:${session.sessionId}`);
+
+        const subTitle = model.subHeader ? escapeHtml(model.subHeader) : '思考程度';
+        const html =
+          `<b>🧠 切換模型（步驟 2/2：選擇${subTitle}）</b>\n` +
+          `已選模型：<b>${escapeHtml(model.displayName)}</b>\n` +
+          `目前使用：<code>${escapeHtml(session.currentModel || '未知')}</code>\n\n` +
+          `請點選支援的等級：`;
+
+        await ctx.answerCallbackQuery();
+        await ctx.editMessageText(html, {
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+          reply_markup: kb
+        });
+        return;
+      }
+
+      // Single-level model (no sub-options) -> select immediately
+      const selRes = (await this.opts.registry.callWindowRpc(
+        'ide:selectModel',
+        { conversationId: session.conversationId, modelIndex: model.index },
+        { workspacePath, timeoutMs: 12_000 }
+      )) as ModelSelectResult | undefined;
+
+      if (!selRes?.ok) {
+        await ctx.answerCallbackQuery({ text: `切換失敗：${selRes?.detail || '未知錯誤'}`, show_alert: true });
+        return;
+      }
+      this.modelSessions.delete(session.sessionId);
+      const finalName = selRes.currentModel || model.displayName;
+      await ctx.answerCallbackQuery({ text: `✅ 已切換為 ${finalName}` });
+      await ctx.editMessageText(`✅ <b>已切換模型為：</b><code>${escapeHtml(finalName)}</code>`, {
+        parse_mode: 'HTML',
+        reply_markup: undefined
+      });
+      return;
+    }
+
+    if (subAction === 'set') {
+      const modelIdx = Number(parts[3]);
+      const subIdx = Number(parts[4]);
+      const model = session.models[modelIdx];
+      const subOpt = model?.subOptions[subIdx];
+      if (!model || !subOpt) {
+        await ctx.answerCallbackQuery({ text: '選項已過期，請重新輸入 /model', show_alert: true });
+        return;
+      }
+
+      const selRes = (await this.opts.registry.callWindowRpc(
+        'ide:selectModel',
+        {
+          conversationId: session.conversationId,
+          modelIndex: model.index,
+          subOptionLabel: subOpt.label
+        },
+        { workspacePath, timeoutMs: 12_000 }
+      )) as ModelSelectResult | undefined;
+
+      if (!selRes?.ok) {
+        await ctx.answerCallbackQuery({ text: `切換失敗：${selRes?.detail || '未知錯誤'}`, show_alert: true });
+        return;
+      }
+
+      this.modelSessions.delete(session.sessionId);
+      const finalName = selRes.currentModel || `${model.displayName} ${subOpt.label}`;
+      await ctx.answerCallbackQuery({ text: `✅ 已切換為 ${finalName}` });
+      await ctx.editMessageText(`✅ <b>已切換模型為：</b><code>${escapeHtml(finalName)}</code>`, {
+        parse_mode: 'HTML',
+        reply_markup: undefined
+      });
+    }
+  }
+
+  private renderAgentCmdPage(session: SlashCmdSession, page: number): { html: string; kb: InlineKeyboard } {
+    const total = session.commands.length;
+    const totalPages = Math.max(1, Math.ceil(total / session.pageSize));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const start = safePage * session.pageSize;
+    const slice = session.commands.slice(start, start + session.pageSize);
+
+    const kb = new InlineKeyboard();
+    const lines = slice.map((cmd, i) => {
+      const globalIdx = start + i;
+      const num = globalIdx + 1;
+      kb.text(`${num}`, `acmd:pick:${session.sessionId}:${globalIdx}`);
+      if ((i + 1) % 4 === 0 && i + 1 < slice.length) {
+        kb.row();
+      }
+      const desc = cmd.description
+        ? `\n   <i>${escapeHtml(cmd.description.length > 90 ? cmd.description.slice(0, 89) + '…' : cmd.description)}</i>`
+        : '';
+      return `<b>${num}.</b> <code>/${escapeHtml(cmd.name)}</code>${desc}`;
+    });
+
+    if (totalPages > 1) {
+      kb.row();
+      if (safePage > 0) {
+        kb.text('⬅️ 上一頁', `acmd:page:${session.sessionId}:${safePage - 1}`);
+      }
+      if (safePage + 1 < totalPages) {
+        kb.text(`More ➡️ (${safePage + 2}/${totalPages})`, `acmd:page:${session.sessionId}:${safePage + 1}`);
+      }
+    }
+
+    const html =
+      `<b>⚡ 選擇 Antigravity 原生 / 指令</b>\n` +
+      `<i>第 ${safePage + 1}/${totalPages} 頁（共 ${total} 個可用指令）</i>\n\n` +
+      `${lines.join('\n\n')}\n\n` +
+      `點選編號後，下一則傳送的訊息將自動套用該指令：`;
+
+    return { html, kb };
+  }
+
+  private async handleAgentCmdCommand(topicId: number): Promise<void> {
+    const topic = this.opts.state.getTopicById(topicId);
+    if (!topic) {
+      await this.sendHtml(topicId, '此 Topic 尚未綁定任何 Antigravity 對話。');
+      return;
+    }
+
+    const workspacePath = this.resolveWorkspacePath(topic);
+    let res: SlashCommandListResult | undefined;
+    try {
+      res = (await this.opts.registry.callWindowRpc(
+        'ide:listSlashCommands',
+        { conversationId: topic.conversationId },
+        { workspacePath, timeoutMs: 12_000 }
+      )) as SlashCommandListResult | undefined;
+    } catch (err) {
+      await this.sendHtml(
+        topicId,
+        `❌ 無法讀取原生 / 指令清單：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`
+      );
+      return;
+    }
+
+    if (!res?.available || res.commands.length === 0) {
+      await this.sendHtml(
+        topicId,
+        `⚠️ ${escapeHtml(res?.error || '無法取得可用 / 指令清單（請確認已啟用 CDP 模式且輸入框為空）')}`
+      );
+      return;
+    }
+
+    const now = Date.now();
+    for (const [k, s] of this.slashCmdSessions.entries()) {
+      if (now - s.createdAt > 15 * 60_000) this.slashCmdSessions.delete(k);
+    }
+
+    const sessionId = crypto.randomBytes(3).toString('hex');
+    const session: SlashCmdSession = {
+      sessionId,
+      topicId,
+      conversationId: topic.conversationId,
+      commands: res.commands,
+      pageSize: 8,
+      createdAt: now
+    };
+    this.slashCmdSessions.set(sessionId, session);
+
+    const { html, kb } = this.renderAgentCmdPage(session, 0);
+    await this.sendHtml(topicId, html, kb);
+  }
+
+  private async handleAgentCmdCallback(ctx: Context, data: string): Promise<void> {
+    const parts = data.split(':');
+    const subAction = parts[1];
+
+    if (subAction === 'cancel') {
+      const topicId = Number(parts[2]);
+      this.pendingAgentCmdByTopic.delete(topicId);
+      await ctx.answerCallbackQuery({ text: '已取消預備指令' });
+      try {
+        await ctx.editMessageText('❌ 已取消預備原生指令，後續訊息將正常送出。', {
+          parse_mode: 'HTML',
+          reply_markup: undefined
+        });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    if (subAction === 'runnow') {
+      const topicId = Number(parts[2]);
+      const pending = this.pendingAgentCmdByTopic.get(topicId);
+      const topic = this.opts.state.getTopicById(topicId);
+      if (!pending || !topic) {
+        await ctx.answerCallbackQuery({ text: '預備指令已過期或已執行', show_alert: true });
+        return;
+      }
+      this.pendingAgentCmdByTopic.delete(topicId);
+      await ctx.answerCallbackQuery({ text: `正在執行 /${pending.commandName}...` });
+      try {
+        await ctx.editMessageText(`⚡ <b>已送出原生指令 <code>/${escapeHtml(pending.commandName)}</code></b>`, {
+          parse_mode: 'HTML',
+          reply_markup: undefined
+        });
+      } catch {
+        // ignore
+      }
+      await this.forwardSlashCommandToIde(topic, pending.commandName, '');
+      return;
+    }
+
+    const sessionId = parts[2];
+    const session = sessionId ? this.slashCmdSessions.get(sessionId) : undefined;
+    if (!session) {
+      await ctx.answerCallbackQuery({ text: '指令清單已過期，請重新輸入 /agent_cmd', show_alert: true });
+      return;
+    }
+
+    if (subAction === 'page') {
+      const page = Number(parts[3]);
+      const { html, kb } = this.renderAgentCmdPage(session, page);
+      await ctx.answerCallbackQuery();
+      await ctx.editMessageText(html, {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        reply_markup: kb
+      });
+      return;
+    }
+
+    if (subAction === 'pick') {
+      const cmdIdx = Number(parts[3]);
+      const cmd = session.commands[cmdIdx];
+      if (!cmd) {
+        await ctx.answerCallbackQuery({ text: '指令無效，請重新輸入 /agent_cmd', show_alert: true });
+        return;
+      }
+
+      this.pendingAgentCmdByTopic.set(session.topicId, {
+        commandName: cmd.name,
+        description: cmd.description,
+        createdAt: Date.now()
+      });
+
+      const kb = new InlineKeyboard()
+        .text(`▶️ 不附文字直接執行 /${cmd.name}`, `acmd:runnow:${session.topicId}`)
+        .row()
+        .text('❌ 取消', `acmd:cancel:${session.topicId}`);
+
+      const descLine = cmd.description ? `\n<i>${escapeHtml(cmd.description)}</i>` : '';
+      const html =
+        `⚡ <b>已預備原生指令 <code>/${escapeHtml(cmd.name)}</code></b>${descLine}\n\n` +
+        `請直接傳送下一則 Prompt（系統將自動在開頭套用 <code>/${escapeHtml(cmd.name)}</code>，5 分鐘內有效），或點擊下方按鈕立即執行／取消：`;
+
+      await ctx.answerCallbackQuery({ text: `已選擇 /${cmd.name}` });
+      await ctx.editMessageText(html, {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        reply_markup: kb
+      });
+    }
+  }
+
+  private async forwardSlashCommandToIde(topic: TopicBinding, commandName: string, prompt: string): Promise<void> {
+    const wasIdle = topic.state !== 'ACTIVE';
+    const prevLine = topic.lastSyncedLine ?? 0;
+
+    const before = readTranscriptEvents(topic.conversationId, 0, topic.transcriptPath);
+    const missedTurns =
+      wasIdle && before.totalLines > prevLine
+        ? readTranscriptTurns(topic.conversationId, prevLine, topic.transcriptPath).turns.length
+        : 0;
+    if (before.totalLines > prevLine) {
+      this.opts.state.updateTopicCursor(topic.topicId, before.totalLines, before.filePath ?? undefined);
+    }
+
+    const fullText = prompt.trim() ? `/${commandName} ${prompt.trim()}` : `/${commandName}`;
+    this.opts.state.recordTgPrompt(topic.topicId, fullText);
+    if (prompt.trim()) {
+      this.opts.state.recordTgPrompt(topic.topicId, prompt.trim());
+    }
+
+    this.opts.state.activateTopic(topic.topicId);
+    this.opts.onStateChanged();
+    if (wasIdle) {
+      await this.updateTopicTitle(topic);
+    }
+
+    if (missedTurns > 0) {
+      await this.sendHtml(
+        topic.topicId,
+        `ℹ️ 此對話在 IDLE 期間於主機端新增了 <b>${missedTurns}</b> 輪對話（如需回顧可輸入 <code>/sync</code>）。`
+      );
+    }
+
+    try {
+      const workspacePath = this.resolveWorkspacePath(topic);
+      await this.maybeWarnWorkspaceNotOpen(topic, workspacePath);
+
+      this.opts.logger.info('Forwarding Telegram slash command to IDE', {
+        topicId: topic.topicId,
+        conversationId: topic.conversationId,
+        commandName,
+        promptLen: prompt.length
+      });
+
+      const result = (await this.opts.registry.callWindowRpc(
+        'ide:sendSlashCommand',
+        { conversationId: topic.conversationId, commandName, prompt },
+        { workspacePath, timeoutMs: 25_000 }
+      )) as { sent?: boolean; verified?: boolean; method?: string; detail?: string } | undefined;
+
+      this.opts.logger.info('IDE sendSlashCommand completed', {
+        topicId: topic.topicId,
+        conversationId: topic.conversationId,
+        commandName,
+        verified: result?.verified,
+        method: result?.method,
+        detail: result?.detail
+      });
+
+      if (result && result.verified === false) {
+        await this.sendHtml(
+          topic.topicId,
+          `⚠️ 已嘗試送出 <code>/${escapeHtml(commandName)}</code>，但尚未偵測到對話進入執行狀態（<code>${escapeHtml(result.detail || 'unverified')}</code>）。`
+        );
+      } else {
+        await this.upsertProgressMessage(
+          topic.topicId,
+          `⚡ 已送出 /${commandName} 至 Antigravity IDE，等待 Agent 回覆...`
+        );
+      }
+    } catch (err) {
+      this.opts.logger.error('Failed to forward slash command to IDE', {
+        topicId: topic.topicId,
+        conversationId: topic.conversationId,
+        commandName,
+        error: err instanceof Error ? err.message : String(err)
+      });
+      await this.sendHtml(
+        topic.topicId,
+        `❌ 無法送出 <code>/${escapeHtml(commandName)}</code>：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`
+      );
+    }
+  }
+
+  private getRemoteModePromptText(mode: 'remote' | 'desktop'): string {
+    if (mode === 'desktop') {
+      return DEFAULT_DESKTOP_MODE_PROMPT;
+    }
+    const custom = (this.opts.state.getConfig().remoteModePrompt || '').trim();
+    return custom || DEFAULT_REMOTE_MODE_PROMPT;
+  }
+
+  private async handleRemoteModeCommand(topicId: number): Promise<void> {
+    const topic = this.opts.state.getTopicById(topicId);
+    if (!topic) return;
+
+    const hasCustom = Boolean((this.opts.state.getConfig().remoteModePrompt || '').trim());
+    const kb = new InlineKeyboard()
+      .text('📱 告知進入遠端模式', `rmode:arm:remote:${topicId}`)
+      .row()
+      .text('💻 告知已回到電腦前', `rmode:arm:desktop:${topicId}`)
+      .row()
+      .text('👀 檢視目前遠端提示詞', `rmode:preview:${topicId}`)
+      .text('❌ 取消', `rmode:cancel:${topicId}`);
+
+    await this.sendHtml(
+      topicId,
+      `📡 <b>遠端操作模式提示詞</b>\n` +
+        `選擇後會自動附加在你下一則訊息開頭送給 Agent（也可以直接單獨送出）。\n` +
+        `• 遠端提示詞來源：<b>${hasCustom ? '自訂（VS Code 設定）' : '內建預設範本'}</b>`,
+      kb
+    );
+  }
+
+  private async handleRemoteModeCallback(ctx: Context, data: string): Promise<void> {
+    const parts = data.split(':');
+    const subAction = parts[1];
+
+    if (subAction === 'cancel') {
+      const topicId = Number(parts[2]);
+      if (Number.isFinite(topicId)) {
+        this.pendingRemoteNoteByTopic.delete(topicId);
+      }
+      await ctx.answerCallbackQuery({ text: '已取消' });
+      try {
+        await ctx.editMessageText('❌ 已取消遠端模式提示詞，後續訊息將正常送出。', {
+          parse_mode: 'HTML',
+          reply_markup: undefined
+        });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    if (subAction === 'preview') {
+      const topicId = Number(parts[2]);
+      const remoteText = this.getRemoteModePromptText('remote');
+      const kb = new InlineKeyboard()
+        .text('📱 套用此遠端模式提示詞', `rmode:arm:remote:${topicId}`)
+        .row()
+        .text('💻 改用「已回到電腦前」', `rmode:arm:desktop:${topicId}`)
+        .row()
+        .text('❌ 取消', `rmode:cancel:${topicId}`);
+
+      await ctx.answerCallbackQuery();
+      await ctx.editMessageText(
+        `👀 <b>目前遠端模式提示詞內容</b>\n` +
+          `<blockquote>${escapeHtml(remoteText)}</blockquote>\n` +
+          `<i>（可在 IDE 設定 <code>agyTgRemote.remoteModePrompt</code> 自訂文案）</i>`,
+        {
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+          reply_markup: kb
+        }
+      );
+      return;
+    }
+
+    if (subAction === 'arm') {
+      const mode = parts[2] === 'desktop' ? 'desktop' : 'remote';
+      const topicId = Number(parts[3]);
+      if (!Number.isFinite(topicId)) return;
+
+      const text = this.getRemoteModePromptText(mode);
+      this.pendingRemoteNoteByTopic.set(topicId, {
+        mode,
+        text,
+        createdAt: Date.now()
+      });
+
+      const title = mode === 'remote' ? '📱 已預備「遠端模式」提示詞' : '💻 已預備「已回到電腦前」提示詞';
+      const kb = new InlineKeyboard()
+        .text('▶️ 不附文字直接送出', `rmode:sendnow:${topicId}`)
+        .row()
+        .text('❌ 取消', `rmode:cancel:${topicId}`);
+
+      await ctx.answerCallbackQuery({ text: mode === 'remote' ? '已預備遠端模式提示詞' : '已預備回電腦提示詞' });
+      await ctx.editMessageText(
+        `<b>${title}</b>\n\n` +
+          `請直接傳送下一則訊息（系統會自動將提示詞加在開頭，5 分鐘內有效），或點下方按鈕直接送出／取消：`,
+        {
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+          reply_markup: kb
+        }
+      );
+      return;
+    }
+
+    if (subAction === 'sendnow') {
+      const topicId = Number(parts[2]);
+      const pending = this.pendingRemoteNoteByTopic.get(topicId);
+      const topic = this.opts.state.getTopicById(topicId);
+      if (!pending || !topic) {
+        await ctx.answerCallbackQuery({ text: '預備提示詞已過期或已送出', show_alert: true });
+        return;
+      }
+      this.pendingRemoteNoteByTopic.delete(topicId);
+      const label = pending.mode === 'remote' ? '📱 遠端模式提示詞' : '💻 已回到電腦前提示詞';
+      await ctx.answerCallbackQuery({ text: `正在送出${label}...` });
+      try {
+        await ctx.editMessageText(`✅ <b>已送出${label}給 Agent</b>`, {
+          parse_mode: 'HTML',
+          reply_markup: undefined
+        });
+      } catch {
+        // ignore
+      }
+      await this.forwardUserPromptToIde(topic, pending.text, `📡 已送出${label}，等待 Agent 回覆...`);
+    }
+  }
+
+  private async handleUndoCommand(topicId: number): Promise<void> {
+    const topic = this.opts.state.getTopicById(topicId);
+    if (!topic) return;
+
+    const workspacePath = this.resolveWorkspacePath(topic);
+    if (await this.isConversationRunning(topic.conversationId, workspacePath)) {
+      await this.sendHtml(
+        topicId,
+        '⚠️ Agent 目前仍在執行中，無法執行 <code>/undo</code>。\n請先輸入 <code>/stop</code> 中斷任務後再重試。'
+      );
+      return;
+    }
+
+    const waitMsgId = await this.sendHtml(topicId, '⏳ 正在從 IDE 讀取可還原的 Checkpoint 清單...');
+
+    let res: UndoListResult | undefined;
+    try {
+      res = (await this.opts.registry.callWindowRpc(
+        'ide:listUndoCheckpoints',
+        { conversationId: topic.conversationId, limit: 6 },
+        { workspacePath, timeoutMs: 12_000 }
+      )) as UndoListResult | undefined;
+    } catch (err) {
+      const msg = `❌ 無法讀取還原點清單：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`;
+      if (waitMsgId && this.bot) {
+        await this.bot.api
+          .editMessageText(this.getConfiguredChatId(), waitMsgId, msg, { parse_mode: 'HTML' })
+          .catch(() => this.sendHtml(topicId, msg));
+      } else {
+        await this.sendHtml(topicId, msg);
+      }
+      return;
+    }
+
+    if (!res?.available) {
+      const msg = `⚠️ ${escapeHtml(res?.error || '跨輪還原 (/undo) 需要啟用 CDP 模式（請於步驟 3 開啟 CDP）。')}`;
+      if (waitMsgId && this.bot) {
+        await this.bot.api
+          .editMessageText(this.getConfiguredChatId(), waitMsgId, msg, { parse_mode: 'HTML' })
+          .catch(() => this.sendHtml(topicId, msg));
+      } else {
+        await this.sendHtml(topicId, msg);
+      }
+      return;
+    }
+
+    if (!res.items || res.items.length === 0) {
+      const msg = 'ℹ️ 此對話目前沒有可還原的 Checkpoint。';
+      if (waitMsgId && this.bot) {
+        await this.bot.api
+          .editMessageText(this.getConfiguredChatId(), waitMsgId, msg, { parse_mode: 'HTML' })
+          .catch(() => this.sendHtml(topicId, msg));
+      } else {
+        await this.sendHtml(topicId, msg);
+      }
+      return;
+    }
+
+    const now = Date.now();
+    for (const [k, s] of this.undoSessions.entries()) {
+      if (now - s.createdAt > 10 * 60_000) this.undoSessions.delete(k);
+    }
+
+    const sessionId = crypto.randomBytes(3).toString('hex');
+    this.undoSessions.set(sessionId, {
+      sessionId,
+      topicId,
+      conversationId: topic.conversationId,
+      items: res.items,
+      createdAt: now
+    });
+
+    const kb = new InlineKeyboard();
+    const lines: string[] = [];
+    for (let i = 0; i < res.items.length; i++) {
+      const item = res.items[i];
+      const num = i + 1;
+      const preview = item.promptPreview.length > 52 ? item.promptPreview.slice(0, 51) + '…' : item.promptPreview;
+      const timeSuffix = item.timeLabel ? ` · <code>${escapeHtml(item.timeLabel)}</code>` : '';
+      lines.push(`<b>${num}.</b> ${escapeHtml(preview)}${timeSuffix}`);
+      kb.text(`${num}`, `undo:pick:${sessionId}:${i}`);
+      if ((i + 1) % 3 === 0 && i + 1 < res.items.length) {
+        kb.row();
+      }
+    }
+    kb.row().text('❌ 取消', `undo:dismiss:${sessionId}`);
+
+    const html =
+      `<b>⏪ 選擇要還原的對話 Checkpoint</b>\n` +
+      `<i>（由最近往前排序；點選後會先預覽受影響檔案並提供二次確認，不會立刻還原）</i>\n\n` +
+      `${lines.join('\n\n')}`;
+
+    if (waitMsgId && this.bot) {
+      try {
+        await this.bot.api.editMessageText(this.getConfiguredChatId(), waitMsgId, html, {
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+          reply_markup: kb
+        });
+        return;
+      } catch {
+        // Fallback to new message
+      }
+    }
+    await this.sendHtml(topicId, html, kb);
+  }
+
+  private async handleUndoCallback(ctx: Context, data: string): Promise<void> {
+    const parts = data.split(':');
+    const subAction = parts[1];
+
+    if (subAction === 'dismiss') {
+      const sessionId = parts[2];
+      if (sessionId) this.undoSessions.delete(sessionId);
+      await ctx.answerCallbackQuery({ text: '已取消' });
+      try {
+        await ctx.editMessageText('❌ 已取消還原操作。', { parse_mode: 'HTML', reply_markup: undefined });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    if (subAction === 'cancel') {
+      const key = parts[2];
+      if (key) this.undoConfirmCache.delete(key);
+      await ctx.answerCallbackQuery({ text: '已取消還原' });
+      try {
+        await ctx.editMessageText('❌ 已取消還原操作（對話與檔案皆未變更）。', {
+          parse_mode: 'HTML',
+          reply_markup: undefined
+        });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    if (subAction === 'pick') {
+      const sessionId = parts[2];
+      const itemIdx = Number(parts[3]);
+      const session = sessionId ? this.undoSessions.get(sessionId) : undefined;
+      const item = session?.items[itemIdx];
+      if (!session || !item) {
+        await ctx.answerCallbackQuery({ text: '還原點清單已過期，請重新輸入 /undo', show_alert: true });
+        return;
+      }
+
+      const topic = this.opts.state.getTopicById(session.topicId);
+      if (!topic) {
+        await ctx.answerCallbackQuery({ text: '此 Topic 尚未綁定對話', show_alert: true });
+        return;
+      }
+      const workspacePath = this.resolveWorkspacePath(topic);
+      if (await this.isConversationRunning(topic.conversationId, workspacePath)) {
+        await ctx.answerCallbackQuery({ text: 'Agent 正在執行中，請先 /stop 再還原', show_alert: true });
+        return;
+      }
+
+      await ctx.answerCallbackQuery({ text: '正在預覽受影響檔案...' });
+      try {
+        await ctx.editMessageText('⏳ 正在讀取此還原點受影響的檔案清單...', {
+          parse_mode: 'HTML',
+          reply_markup: undefined
+        });
+      } catch {
+        // ignore
+      }
+
+      let preview: UndoPreviewResult | undefined;
+      try {
+        preview = (await this.opts.registry.callWindowRpc(
+          'ide:previewUndoCheckpoint',
+          {
+            conversationId: topic.conversationId,
+            checkpointIndex: item.index,
+            expectedPromptPreview: item.promptPreview
+          },
+          { workspacePath, timeoutMs: 12_000 }
+        )) as UndoPreviewResult | undefined;
+      } catch (err) {
+        await ctx
+          .editMessageText(
+            `❌ 無法預覽還原點：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`,
+            { parse_mode: 'HTML', reply_markup: undefined }
+          )
+          .catch(() => undefined);
+        return;
+      }
+
+      if (!preview?.ok) {
+        await ctx
+          .editMessageText(`⚠️ ${escapeHtml(preview?.error || '無法預覽該還原點，請重新輸入 /undo。')}`, {
+            parse_mode: 'HTML',
+            reply_markup: undefined
+          })
+          .catch(() => undefined);
+        return;
+      }
+
+      const now = Date.now();
+      for (const [k, v] of this.undoConfirmCache.entries()) {
+        if (now - v.createdAt > 5 * 60_000) this.undoConfirmCache.delete(k);
+      }
+
+      const key = crypto.randomBytes(4).toString('hex');
+      this.undoConfirmCache.set(key, {
+        key,
+        topicId: topic.topicId,
+        conversationId: topic.conversationId,
+        item,
+        hasFileChanges: preview.hasFileChanges,
+        affectedFiles: preview.affectedFiles,
+        createdAt: now
+      });
+
+      const fileBlock =
+        preview.affectedFiles.length > 0
+          ? `\n<b>受影響檔案 (${preview.affectedFiles.length})：</b>\n<pre><code>${escapeHtml(
+              preview.affectedFiles.slice(0, 15).join('\n') +
+                (preview.affectedFiles.length > 15 ? `\n... (+${preview.affectedFiles.length - 15} more)` : '')
+            )}</code></pre>`
+          : '\n<i>（此還原點之後無工作區檔案變更）</i>';
+
+      const kb = new InlineKeyboard();
+      if (preview.hasFileChanges) {
+        kb.text('⏪ 確認還原（對話＋檔案）', `undo:exec:${key}:files`)
+          .row()
+          .text('💬 僅還原對話（保留檔案）', `undo:exec:${key}:chatonly`)
+          .row();
+      } else {
+        kb.text('⏪ 確認還原到此點', `undo:exec:${key}:chatonly`).row();
+      }
+      kb.text('❌ 取消', `undo:cancel:${key}`);
+
+      const timePart = item.timeLabel ? `（${escapeHtml(item.timeLabel)}）` : '';
+      const html =
+        `⚠️ <b>確認還原到此 Checkpoint？</b>\n` +
+        `• 目標訊息${timePart}：\n<blockquote>${escapeHtml(item.promptPreview)}</blockquote>` +
+        `${fileBlock}\n\n` +
+        `<i>此點之後的對話紀錄將被撤銷且無法復原（60 秒內有效）。</i>`;
+
+      await ctx
+        .editMessageText(html, {
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+          reply_markup: kb
+        })
+        .catch(() => this.sendHtml(topic.topicId, html, kb));
+      return;
+    }
+
+    if (subAction === 'exec') {
+      const key = parts[2];
+      const mode = parts[3] === 'files' ? 'files' : 'chatonly';
+      const entry = key ? this.undoConfirmCache.get(key) : undefined;
+      if (!entry) {
+        await ctx.answerCallbackQuery({ text: '此還原確認已過期或已處理', show_alert: true });
+        return;
+      }
+
+      if (Date.now() - entry.createdAt > 60_000) {
+        this.undoConfirmCache.delete(key);
+        await ctx.answerCallbackQuery({ text: '已超過 60 秒確認時限，請重新輸入 /undo', show_alert: true });
+        await ctx
+          .editMessageText('⌛ 還原確認已逾時取消，若仍需還原請重新輸入 <code>/undo</code>。', {
+            parse_mode: 'HTML',
+            reply_markup: undefined
+          })
+          .catch(() => undefined);
+        return;
+      }
+
+      const topic = this.opts.state.getTopicById(entry.topicId);
+      if (!topic) {
+        this.undoConfirmCache.delete(key);
+        await ctx.answerCallbackQuery({ text: '找不到對應 Topic', show_alert: true });
+        return;
+      }
+
+      const workspacePath = this.resolveWorkspacePath(topic);
+      if (await this.isConversationRunning(topic.conversationId, workspacePath)) {
+        await ctx.answerCallbackQuery({ text: 'Agent 正在執行中，請先 /stop 再還原', show_alert: true });
+        return;
+      }
+
+      this.undoConfirmCache.delete(key);
+      const revertFiles = mode === 'files';
+      await ctx.answerCallbackQuery({ text: '正在執行原生 Undo 還原...' });
+      await ctx
+        .editMessageText('⏳ 正在執行 Antigravity 原生還原，請稍候...', {
+          parse_mode: 'HTML',
+          reply_markup: undefined
+        })
+        .catch(() => undefined);
+
+      let execRes: UndoExecuteResult | undefined;
+      try {
+        execRes = (await this.opts.registry.callWindowRpc(
+          'ide:executeUndoCheckpoint',
+          {
+            conversationId: topic.conversationId,
+            checkpointIndex: entry.item.index,
+            expectedPromptPreview: entry.item.promptPreview,
+            revertFiles
+          },
+          { workspacePath, timeoutMs: 15_000 }
+        )) as UndoExecuteResult | undefined;
+      } catch (err) {
+        await ctx
+          .editMessageText(
+            `❌ 還原失敗：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`,
+            { parse_mode: 'HTML', reply_markup: undefined }
+          )
+          .catch(() => undefined);
+        return;
+      }
+
+      if (!execRes?.ok) {
+        await ctx
+          .editMessageText(`❌ 還原失敗：<code>${escapeHtml(execRes?.detail || '未知錯誤')}</code>`, {
+            parse_mode: 'HTML',
+            reply_markup: undefined
+          })
+          .catch(() => undefined);
+        return;
+      }
+
+      // Wait briefly for Antigravity to finish truncating/updating transcript_full.jsonl, then realign sync cursor!
+      await new Promise((r) => setTimeout(r, 1000));
+      const fresh = readTranscriptEvents(topic.conversationId, 0, topic.transcriptPath);
+      this.opts.state.updateTopicCursor(topic.topicId, fresh.totalLines, fresh.filePath ?? undefined);
+      this.activeReviewByTopic.delete(topic.topicId);
+      this.activeInteractionByTopic.delete(topic.topicId);
+      this.pendingWriteInByTopic.delete(topic.topicId);
+      this.clearProgressMessage(topic.topicId);
+      this.opts.onStateChanged();
+
+      const modeLabel = entry.hasFileChanges
+        ? revertFiles
+          ? '對話＋檔案變更已還原'
+          : '僅對話已還原（檔案變更保留）'
+        : '對話已還原';
+
+      const fullRestoredPrompt = (execRes.restoredPromptText || entry.item.promptPreview || '').trim();
+      const clearNote =
+        execRes.inputCleared === false
+          ? '（⚠️ 電腦端輸入框殘留草稿未能自動清空，發新訊息前請留意）'
+          : '並已自動清空電腦端輸入框，避免影響下則訊息';
+
+      const statusHeader =
+        `✅ <b>已完成還原（${modeLabel}）</b>\n` +
+        `<i>同步游標已重新對齊，${clearNote}。</i>`;
+
+      if (!fullRestoredPrompt) {
+        await ctx
+          .editMessageText(statusHeader, { parse_mode: 'HTML', reply_markup: undefined })
+          .catch(() => undefined);
+        return;
+      }
+
+      const inlineBlock =
+        `${statusHeader}\n\n` +
+        `📋 <b>被退回的完整原始訊息（點擊下方區塊即可直接複製微調重送）：</b>\n` +
+        `<pre><code>${escapeHtml(fullRestoredPrompt)}</code></pre>`;
+
+      if (inlineBlock.length <= TELEGRAM_SAFE_HTML_LIMIT) {
+        await ctx
+          .editMessageText(inlineBlock, {
+            parse_mode: 'HTML',
+            link_preview_options: { is_disabled: true },
+            reply_markup: undefined
+          })
+          .catch(() => this.sendHtml(topic.topicId, inlineBlock));
+      } else {
+        // Long restored prompt: split cleanly into full copyable <pre><code> chunks so nothing is truncated
+        await ctx
+          .editMessageText(
+            `${statusHeader}\n\n📋 <b>被退回的完整原始訊息較長，已完整拆段顯示於下方（點擊區塊即可直接複製微調重送）：</b>`,
+            { parse_mode: 'HTML', reply_markup: undefined }
+          )
+          .catch(() => undefined);
+
+        const chunks: string[] = [];
+        let cursor = 0;
+        const maxRawChunk = 3000;
+        while (cursor < fullRestoredPrompt.length) {
+          let end = Math.min(fullRestoredPrompt.length, cursor + maxRawChunk);
+          if (end < fullRestoredPrompt.length) {
+            const nl = fullRestoredPrompt.lastIndexOf('\n', end);
+            if (nl > cursor + 1200) end = nl + 1;
+          }
+          chunks.push(fullRestoredPrompt.slice(cursor, end));
+          cursor = end;
+        }
+
+        for (let i = 0; i < chunks.length; i++) {
+          const partLabel = chunks.length > 1 ? `📋 <b>原始訊息 (${i + 1}/${chunks.length})</b>\n` : '';
+          await this.sendHtml(topic.topicId, `${partLabel}<pre><code>${escapeHtml(chunks[i])}</code></pre>`);
+        }
+      }
+    }
+  }
+
   private async downloadTelegramFile(fileId: string, conversationId: string, fallbackExt: string): Promise<string> {
     if (!this.bot) throw new Error('Telegram bot not running');
     const file = await this.bot.api.getFile(fileId);
@@ -2643,6 +3914,8 @@ export class TelegramBotEngine {
         this.progressByTopic.delete(topicId);
         this.activeInteractionByTopic.delete(topicId);
         this.pendingWriteInByTopic.delete(topicId);
+        this.pendingAgentCmdByTopic.delete(topicId);
+        this.pendingRemoteNoteByTopic.delete(topicId);
         this.opts.logger.warn('Auto-removed deleted Telegram topic from sync_map', { topicId });
         this.opts.onStateChanged();
       }

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import * as vscode from 'vscode';
 import type { DaemonConfig } from '@agy-tg/shared';
 import {
@@ -24,7 +25,8 @@ export async function readExtensionConfig(context: vscode.ExtensionContext): Pro
     telegramUserId: cfg.get<string>('telegramUserId', '').trim(),
     activeTimeoutMinutes: cfg.get<number>('activeTimeoutMinutes', 30),
     pullPageSize: cfg.get<number>('pullPageSize', 8),
-    daemonPort: cfg.get<number>('daemonPort', 48921)
+    daemonPort: cfg.get<number>('daemonPort', 48921),
+    remoteModePrompt: cfg.get<string>('remoteModePrompt', '').trim()
   };
 }
 
@@ -423,6 +425,107 @@ export async function runConnectionTest(
   }
 }
 
+export async function runResetLocalData(
+  context: vscode.ExtensionContext,
+  client: DaemonClient
+): Promise<void> {
+  const homeDir = client.getHomeDir();
+  const existingShortcuts = listExistingCdpShortcuts();
+  const shortcutSummary =
+    existingShortcuts.length > 0
+      ? `\n• 移除 ${existingShortcuts.length} 個獨立 CDP 捷徑（${SHORTCUT_DISPLAY_NAME}）`
+      : '';
+
+  const confirm = await vscode.window.showWarningMessage(
+    '確定要徹底重置並清理所有 Agy-TGR 本機資料嗎？（反安裝前使用）',
+    {
+      modal: true,
+      detail:
+        `此操作將會：\n` +
+        `• 停止本機單例 Daemon 並中斷遠端同步${shortcutSummary}\n` +
+        `• 清除系統金鑰圈中的 Telegram Bot Token 與 VS Code 內所有 agyTgRemote.* 設定\n` +
+        `• 刪除本機狀態目錄：${homeDir}（含 config.json、sync_map.json、daemon.log）\n\n` +
+        `不會刪除任何 Antigravity 對話紀錄或 Telegram 群組歷史訊息。`
+    },
+    '確認徹底清理'
+  );
+
+  if (confirm !== '確認徹底清理') return;
+
+  const settingKeys = [
+    'telegramChatId',
+    'telegramUsername',
+    'telegramUserId',
+    'activeTimeoutMinutes',
+    'pullPageSize',
+    'daemonPort',
+    'cdpPort',
+    'remoteModePrompt'
+  ];
+
+  const results: string[] = [];
+
+  await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: '正在清理 Agy-TGR 本機資料與捷徑...' },
+    async () => {
+      // 1. Stop Daemon & suppress auto-reconnect so ~/.antigravity-tg-remote isn't recreated
+      try {
+        await client.stopAndDetachForCleanup();
+        results.push('已停止 Daemon');
+      } catch {
+        results.push('Daemon 停止略過');
+      }
+
+      // 2. Remove all standalone CDP shortcuts
+      try {
+        const removedPaths = await removeCdpShortcuts();
+        if (removedPaths.length > 0) {
+          results.push(`已移除 ${removedPaths.length} 個 CDP 捷徑`);
+        }
+      } catch {
+        // Ignore shortcut cleanup error
+      }
+
+      // 3. Clear Bot Token from SecretStorage
+      try {
+        await context.secrets.delete(BOT_TOKEN_SECRET_KEY);
+        results.push('已清除 Bot Token');
+      } catch {
+        // Ignore secret delete error
+      }
+
+      // 4. Reset all agyTgRemote.* settings (Global + Workspace only if explicitly set)
+      const cfg = vscode.workspace.getConfiguration('agyTgRemote');
+      for (const key of settingKeys) {
+        const inspected = cfg.inspect(key);
+        if (inspected?.globalValue !== undefined) {
+          await cfg.update(key, undefined, vscode.ConfigurationTarget.Global);
+        }
+        if (inspected?.workspaceValue !== undefined) {
+          await cfg.update(key, undefined, vscode.ConfigurationTarget.Workspace);
+        }
+      }
+      results.push('已重設擴展設定');
+
+      // 5. Remove ~/.antigravity-tg-remote/ directory
+      try {
+        if (fs.existsSync(homeDir)) {
+          fs.rmSync(homeDir, { recursive: true, force: true });
+          results.push('已刪除本機資料目錄');
+        }
+      } catch (err) {
+        vscode.window.showWarningMessage(
+          `⚠️ 無法完整刪除目錄 ${homeDir}：${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+  );
+
+  vscode.window.showInformationMessage(
+    `✅ 本機資料清理完成（${results.join('、')}）！現在可直接解除安裝擴展；若未來要重新使用，請重載視窗或於控制選單點「重啟本機單例 Daemon」。`
+  );
+}
+
 export async function openControlMenu(
   context: vscode.ExtensionContext,
   client: DaemonClient,
@@ -432,6 +535,7 @@ export async function openControlMenu(
   const status = client.getLastStatus();
   const cdp = await bridge.checkCdpStatus();
   const notifyLabel = status?.globalNotifyOnce ? '🔔 開啟中（點擊關閉）' : '🔕 關閉中（點擊開啟）';
+  const isPaused = Boolean(status?.servicePaused);
 
   const cdpDesc =
     cdp.port <= 0
@@ -449,6 +553,13 @@ export async function openControlMenu(
       label: `${status?.globalNotifyOnce ? '$(bell-dot)' : '$(bell-slash)'} 切換 Notify-Once（下次強制 @tag 通知）`,
       description: notifyLabel,
       action: 'toggleNotifyOnce'
+    },
+    {
+      label: isPaused ? '$(play) 恢復遠端同步服務' : '$(debug-pause) 暫停遠端同步服務',
+      description: isPaused
+        ? '⏸️ 目前已暫停（點擊立刻恢復 Bot Polling 與背景同步）'
+        : '🟢 運行中（點擊可免重載 IDE 暫停 Bot 與同步）',
+      action: 'toggleService'
     },
     {
       label: '$(rocket) 步驟 1：設定 Bot Token',
@@ -490,13 +601,20 @@ export async function openControlMenu(
       label: '$(refresh) 重啟本機單例 Daemon',
       description: '套用 Port 變更或排除連線異常',
       action: 'restart'
+    },
+    {
+      label: '$(trash) 徹底重置並清理本機資料（反安裝前用）',
+      description: '停止 Daemon、移除 CDP 捷徑、清除設定與 ~/.antigravity-tg-remote/',
+      action: 'resetLocalData'
     }
   ];
 
   const picked = await vscode.window.showQuickPick(items, {
     title: 'Antigravity-Telegram-Remote (Agy-TGR) 控制選單',
     placeHolder: status
-      ? `Daemon 運行中 (127.0.0.1:${status.port} · ${status.connectedWindows} 個視窗)`
+      ? isPaused
+        ? `Daemon 運行中（遠端同步已暫停 · ${status.connectedWindows} 個視窗）`
+        : `Daemon 運行中 (127.0.0.1:${status.port} · ${status.connectedWindows} 個視窗)`
       : 'Daemon 尚未連線'
   });
 
@@ -505,6 +623,9 @@ export async function openControlMenu(
   switch (picked.action) {
     case 'toggleNotifyOnce':
       client.toggleNotifyOnce();
+      break;
+    case 'toggleService':
+      await vscode.commands.executeCommand('agyTgRemote.toggleRemoteService');
       break;
     case 'step1':
       await runStep1BotToken(context, client);
@@ -526,6 +647,9 @@ export async function openControlMenu(
       break;
     case 'restart':
       await vscode.commands.executeCommand('agyTgRemote.restartDaemon');
+      break;
+    case 'resetLocalData':
+      await runResetLocalData(context, client);
       break;
   }
 }

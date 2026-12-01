@@ -719,6 +719,63 @@ export function inferWorkspaceFromTranscript(
   return null;
 }
 
+/**
+ * Resolves the exact full `workspacePath` for an authoritative project name (e.g. read from
+ * Antigravity's own conversation sidebar) against known editor workspaces.
+ * Never returns an unrelated parent/child directory whose basename does not match `exactProjectName`.
+ */
+export function resolveWorkspaceForProjectName(
+  exactProjectName: string,
+  knownWorkspaces: string[] = [],
+  transcriptVotes?: Map<string, number>
+): string | undefined {
+  const cleanName = exactProjectName.trim();
+  if (!cleanName) return undefined;
+
+  const uniqueWorkspaces = Array.from(new Set(knownWorkspaces.filter((w) => typeof w === 'string' && w.length > 0)));
+  let matches = uniqueWorkspaces.filter((wp) => path.basename(wp) === cleanName);
+  if (matches.length === 0) {
+    const lower = cleanName.toLowerCase();
+    matches = uniqueWorkspaces.filter((wp) => path.basename(wp).toLowerCase() === lower);
+  }
+
+  if (matches.length === 1) {
+    return matches[0];
+  }
+
+  if (matches.length > 1) {
+    if (transcriptVotes && transcriptVotes.size > 0) {
+      let best = matches[0];
+      let bestScore = -1;
+      for (const candidate of matches) {
+        const score = transcriptVotes.get(candidate) ?? 0;
+        if (score > bestScore) {
+          bestScore = score;
+          best = candidate;
+        }
+      }
+      return best;
+    }
+    return matches[0];
+  }
+
+  // Fallback: only accept a transcript-voted path if its basename matches the authoritative project name
+  if (transcriptVotes && transcriptVotes.size > 0) {
+    const lower = cleanName.toLowerCase();
+    let best: string | undefined;
+    let bestScore = 0;
+    for (const [wp, score] of transcriptVotes.entries()) {
+      if (path.basename(wp).toLowerCase() === lower && score > bestScore) {
+        best = wp;
+        bestScore = score;
+      }
+    }
+    if (best) return best;
+  }
+
+  return undefined;
+}
+
 const PROJECT_ROOT_MARKERS = [
   '.git',
   '.vscode',

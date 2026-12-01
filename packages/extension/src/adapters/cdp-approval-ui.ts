@@ -1,191 +1,11 @@
 import crypto from 'node:crypto';
-import WebSocket from 'ws';
 import type {
   InteractionRespondResult,
   InteractionResponseAction,
   PendingInteractionCard,
   PendingInteractionOption
 } from '@agy-tg/shared';
-
-interface CdpTarget {
-  id: string;
-  parentId?: string;
-  type: string;
-  title?: string;
-  url?: string;
-  webSocketDebuggerUrl?: string;
-}
-
-interface CdpResponse {
-  id?: number;
-  result?: Record<string, unknown>;
-  error?: { code?: number; message?: string };
-}
-
-class MiniCdpClient {
-  private ws: WebSocket | null = null;
-  private nextId = 1;
-  private readonly pending = new Map<
-    number,
-    { resolve: (val: Record<string, unknown>) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
-  >();
-
-  async connect(wsUrl: string, timeoutMs = 2500): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(wsUrl);
-      this.ws = ws;
-      const timer = setTimeout(() => {
-        ws.terminate();
-        reject(new Error('CDP WebSocket connect timeout'));
-      }, timeoutMs);
-
-      ws.once('open', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-      ws.once('error', (err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-      ws.on('message', (raw) => {
-        let msg: CdpResponse;
-        try {
-          msg = JSON.parse(raw.toString('utf8')) as CdpResponse;
-        } catch {
-          return;
-        }
-        if (typeof msg.id === 'number') {
-          const entry = this.pending.get(msg.id);
-          if (!entry) return;
-          clearTimeout(entry.timer);
-          this.pending.delete(msg.id);
-          if (msg.error) {
-            entry.reject(new Error(msg.error.message || 'CDP command error'));
-          } else {
-            entry.resolve(msg.result ?? {});
-          }
-        }
-      });
-      ws.on('close', () => {
-        for (const [, entry] of this.pending.entries()) {
-          clearTimeout(entry.timer);
-          entry.reject(new Error('CDP WebSocket closed'));
-        }
-        this.pending.clear();
-      });
-    });
-  }
-
-  send(method: string, params: Record<string, unknown> = {}, timeoutMs = 4000): Promise<Record<string, unknown>> {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      return Promise.reject(new Error('CDP WebSocket not open'));
-    }
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`CDP ${method} timeout`));
-      }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
-      this.ws!.send(JSON.stringify({ id, method, params }));
-    });
-  }
-
-  close(): void {
-    if (this.ws) {
-      try {
-        this.ws.close();
-      } catch {
-        // Ignore
-      }
-      this.ws = null;
-    }
-  }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function findAncestorPageId(target: CdpTarget, byId: Map<string, CdpTarget>): string | undefined {
-  if (target.type === 'page') return target.id;
-  let cur: CdpTarget | undefined = target;
-  const visited = new Set<string>([target.id]);
-  for (let hop = 0; hop < 6 && cur?.parentId; hop++) {
-    if (visited.has(cur.parentId)) break;
-    visited.add(cur.parentId);
-    const parent = byId.get(cur.parentId);
-    if (!parent) return cur.parentId;
-    if (parent.type === 'page') return parent.id;
-    cur = parent;
-  }
-  return cur?.parentId;
-}
-
-async function fetchRankedChatTargets(port: number, workspaceHint?: string): Promise<CdpTarget[]> {
-  const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
-    signal: AbortSignal.timeout(1200)
-  });
-  if (!res.ok) return [];
-  const targets = (await res.json()) as CdpTarget[];
-  if (!Array.isArray(targets)) return [];
-
-  const byId = new Map<string, CdpTarget>(targets.map((t) => [t.id, t]));
-  const hintLower = workspaceHint?.trim().toLowerCase();
-
-  const nonDevtoolsPages = targets.filter(
-    (t) => t.type === 'page' && !(t.url || '').toLowerCase().startsWith('devtools://')
-  );
-  const allPageIds = new Set(nonDevtoolsPages.map((t) => t.id));
-  const matchedPageIds = new Set<string>();
-  if (hintLower) {
-    for (const page of nonDevtoolsPages) {
-      const title = (page.title || '').toLowerCase();
-      const url = (page.url || '').toLowerCase();
-      if (title.includes(hintLower) || url.includes(hintLower)) {
-        matchedPageIds.add(page.id);
-      }
-    }
-  }
-
-  let candidates = targets.filter(
-    (t) =>
-      typeof t.webSocketDebuggerUrl === 'string' &&
-      (t.type === 'iframe' || t.type === 'webview') &&
-      !(t.url || '').toLowerCase().startsWith('devtools://')
-  );
-
-  // Strictly scope to the target workspace window's iframes when matched
-  if (matchedPageIds.size > 0) {
-    const owned = candidates.filter((t) => {
-      const ancestor = findAncestorPageId(t, byId);
-      return Boolean(ancestor && matchedPageIds.has(ancestor));
-    });
-    if (owned.length > 0) {
-      candidates = owned;
-    } else {
-      const notOtherWindow = candidates.filter((t) => {
-        const ancestor = findAncestorPageId(t, byId);
-        return !ancestor || !allPageIds.has(ancestor);
-      });
-      if (notOtherWindow.length > 0) {
-        candidates = notOtherWindow;
-      }
-    }
-  }
-
-  const score = (t: CdpTarget): number => {
-    let s = 0;
-    const url = (t.url || '').toLowerCase();
-    const ancestor = findAncestorPageId(t, byId);
-    if (matchedPageIds.size > 0 && ancestor && matchedPageIds.has(ancestor)) s += 100;
-    if (url.includes('/c/')) s += 60;
-    if (url.includes('vscode-webview') || url.includes('antigravity') || url.includes('jetski')) s += 30;
-    return s;
-  };
-
-  return candidates.sort((a, b) => score(b) - score(a));
-}
+import { type CdpTarget, fetchRankedChatTargets, MiniCdpClient, sleep } from './cdp-client.js';
 
 interface RawInspectedInteraction {
   promptText: string;
@@ -265,7 +85,6 @@ const INSPECT_INTERACTION_EXPR = `(() => {
     return optionTextSet.has(norm) || optionTextSet.has(txt.toLowerCase());
   };
 
-  // Extract question header or command preview strictly ABOVE the option group
   let promptText = '';
   const collapseBtn = Array.from(document.querySelectorAll('[data-testid="ask-question-collapse-button"]')).find(isVisible);
   if (collapseBtn && !isInsideOptions(collapseBtn)) {
@@ -282,7 +101,6 @@ const INSPECT_INTERACTION_EXPR = `(() => {
   }
 
   if (!promptText) {
-    // Walk up from optionGroup (or submitBtn) and inspect preceding siblings strictly outside the option group
     let cursor = optionGroup || submitBtn;
     for (let depth = 0; depth < 6 && cursor && cursor.parentElement; depth++) {
       let prev = cursor.previousElementSibling;
@@ -307,7 +125,6 @@ const INSPECT_INTERACTION_EXPR = `(() => {
     }
   }
 
-  // Also check if there is a visible <pre>/<code> command block directly above the option group
   const anchorEl = optionGroup || submitBtn;
   const anchorTop = anchorEl.getBoundingClientRect().top;
   const nearbyCodeEls = Array.from(document.querySelectorAll('pre, code')).filter((el) => {
@@ -338,21 +155,6 @@ const INSPECT_INTERACTION_EXPR = `(() => {
   };
 })()`;
 
-function classifyCardKind(options: PendingInteractionOption[]): 'approval' | 'question' | 'confirm' {
-  if (options.length === 0) return 'confirm';
-  const hasAllow = options.some((o) => /\ballow\b|\bapprove\b|\brun\b|^yes\b/i.test(o.label));
-  const hasDeny = options.some((o) => /^no\b|\bdeny\b|\breject\b/i.test(o.label));
-  if (hasAllow && hasDeny) return 'approval';
-  return 'question';
-}
-
-function buildFingerprint(conversationId: string, raw: RawInspectedInteraction): string {
-  const payload = `${conversationId}|${raw.promptText}|${raw.multiSelect}|${raw.options.map((o) => `${o.badge}:${o.label}`).join('|')}|${raw.submitLabel}`;
-  return crypto.createHash('sha1').update(payload).digest('hex').slice(0, 14);
-}
-
-export const name = 'cdp_interaction_bridge';
-
 const INSPECT_PENDING_REVIEW_EXPR = `(() => {
   const isVisible = (el) => {
     if (!el) return false;
@@ -367,7 +169,7 @@ const INSPECT_PENDING_REVIEW_EXPR = `(() => {
     const tid = (el.getAttribute('data-testid') || '').trim();
     if (
       /^(Accept all|Reject all|Accept All|Reject All|Keep all|Undo all)$/i.test(txt) ||
-      /accept\s*all|reject\s*all/i.test(aria) ||
+      /accept\\s*all|reject\\s*all/i.test(aria) ||
       /accept[-_]?all|reject[-_]?all/i.test(tid)
     ) {
       return true;
@@ -376,21 +178,30 @@ const INSPECT_PENDING_REVIEW_EXPR = `(() => {
   return false;
 })()`;
 
+function classifyCardKind(options: PendingInteractionOption[]): 'approval' | 'question' | 'confirm' {
+  if (options.length === 0) return 'confirm';
+  const hasAllow = options.some((o) => /\ballow\b|\bapprove\b|\brun\b|^yes\b/i.test(o.label));
+  const hasDeny = options.some((o) => /^no\b|\bdeny\b|\breject\b/i.test(o.label));
+  if (hasAllow && hasDeny) return 'approval';
+  return 'question';
+}
+
+function buildFingerprint(conversationId: string, raw: RawInspectedInteraction): string {
+  const payload = `${conversationId}|${raw.promptText}|${raw.multiSelect}|${raw.options.map((o) => `${o.badge}:${o.label}`).join('|')}|${raw.submitLabel}`;
+  return crypto.createHash('sha1').update(payload).digest('hex').slice(0, 14);
+}
+
+export const name = 'cdp_approval_ui';
+
 export async function inspectPendingReview(port: number, workspaceHint?: string): Promise<boolean> {
   if (!port || port <= 0) return false;
-  const targets = await fetchRankedChatTargets(port, workspaceHint).catch(() => []);
-  if (targets.length === 0) return false;
-
+  const targets = await fetchRankedChatTargets(port, { workspaceHint }).catch(() => []);
   for (const target of targets) {
     if (!target.webSocketDebuggerUrl) continue;
     const client = new MiniCdpClient();
     try {
       await client.connect(target.webSocketDebuggerUrl, 1800);
-      const res = await client.send('Runtime.evaluate', {
-        expression: INSPECT_PENDING_REVIEW_EXPR,
-        returnByValue: true
-      });
-      if ((res.result as { value?: boolean } | undefined)?.value === true) {
+      if ((await client.evalValue<boolean>(INSPECT_PENDING_REVIEW_EXPR)) === true) {
         return true;
       }
     } catch {
@@ -408,21 +219,14 @@ export async function inspectInteraction(
   workspaceHint?: string
 ): Promise<PendingInteractionCard | null> {
   if (!port || port <= 0 || !conversationId) return null;
-  const targets = await fetchRankedChatTargets(port, workspaceHint).catch(() => []);
-  if (targets.length === 0) return null;
-
+  const targets = await fetchRankedChatTargets(port, { workspaceHint }).catch(() => []);
   for (const target of targets) {
     if (!target.webSocketDebuggerUrl) continue;
     const client = new MiniCdpClient();
     try {
       await client.connect(target.webSocketDebuggerUrl, 2000);
-      const evalRes = await client.send('Runtime.evaluate', {
-        expression: INSPECT_INTERACTION_EXPR,
-        returnByValue: true
-      });
-      const raw = (evalRes.result as { value?: RawInspectedInteraction | null } | undefined)?.value;
+      const raw = await client.evalValue<RawInspectedInteraction | null>(INSPECT_INTERACTION_EXPR);
       if (!raw) continue;
-
       return {
         conversationId,
         fingerprint: buildFingerprint(conversationId, raw),
@@ -434,7 +238,7 @@ export async function inspectInteraction(
         submitLabel: raw.submitLabel
       };
     } catch {
-      // Try next candidate target
+      // Try next target
     } finally {
       client.close();
     }
@@ -452,23 +256,18 @@ export async function respondInteraction(
     return { ok: false, detail: 'CDP port or conversationId missing' };
   }
 
-  const targets = await fetchRankedChatTargets(port, workspaceHint).catch(() => []);
+  const targets = await fetchRankedChatTargets(port, { workspaceHint }).catch(() => []);
   if (targets.length === 0) {
     return { ok: false, detail: '找不到對應視窗的 Antigravity 聊天介面' };
   }
 
-  // Locate the specific target currently hosting the visible interaction card
   let activeTarget: CdpTarget | null = null;
   for (const t of targets) {
     if (!t.webSocketDebuggerUrl) continue;
     const probe = new MiniCdpClient();
     try {
       await probe.connect(t.webSocketDebuggerUrl, 2000);
-      const res = await probe.send('Runtime.evaluate', {
-        expression: INSPECT_INTERACTION_EXPR,
-        returnByValue: true
-      });
-      if ((res.result as { value?: unknown } | undefined)?.value) {
+      if (await probe.evalValue<unknown>(INSPECT_INTERACTION_EXPR)) {
         activeTarget = t;
         break;
       }
@@ -487,7 +286,6 @@ export async function respondInteraction(
   try {
     await client.connect(activeTarget.webSocketDebuggerUrl, 2500);
 
-    // Helper script that collects visible option elements in the exact same order as INSPECT_INTERACTION_EXPR
     const collectOptionsJs = `
       const isVisible = (el) => {
         if (!el) return false;
@@ -512,25 +310,21 @@ export async function respondInteraction(
     `;
 
     if (action.kind === 'skip') {
-      const res = await client.send('Runtime.evaluate', {
-        expression: `(() => { ${collectOptionsJs} if (!skipBtn) return { ok: false, detail: 'skip button not found' }; skipBtn.click(); return { ok: true }; })()`,
-        returnByValue: true,
-        userGesture: true
-      });
-      const val = (res.result as { value?: { ok?: boolean; detail?: string } } | undefined)?.value;
+      const val = await client.evalValue<{ ok?: boolean; detail?: string }>(
+        `(() => { ${collectOptionsJs} if (!skipBtn) return { ok: false, detail: 'skip button not found' }; skipBtn.click(); return { ok: true }; })()`,
+        true
+      );
       if (!val?.ok) return { ok: false, detail: val?.detail || 'skip failed' };
     } else if (action.kind === 'submit') {
-      const res = await client.send('Runtime.evaluate', {
-        expression: `(() => { ${collectOptionsJs} if (!submitBtn) return { ok: false, detail: 'submit button not found' }; submitBtn.click(); return { ok: true }; })()`,
-        returnByValue: true,
-        userGesture: true
-      });
-      const val = (res.result as { value?: { ok?: boolean; detail?: string } } | undefined)?.value;
+      const val = await client.evalValue<{ ok?: boolean; detail?: string }>(
+        `(() => { ${collectOptionsJs} if (!submitBtn) return { ok: false, detail: 'submit button not found' }; submitBtn.click(); return { ok: true }; })()`,
+        true
+      );
       if (!val?.ok) return { ok: false, detail: val?.detail || 'submit failed' };
     } else if (action.kind === 'select_and_submit') {
       const idx = action.optionIndex;
-      const selRes = await client.send('Runtime.evaluate', {
-        expression: `(() => {
+      const selVal = await client.evalValue<{ ok?: boolean; detail?: string }>(
+        `(() => {
           ${collectOptionsJs}
           const item = items[${idx}];
           if (!item) return { ok: false, detail: 'option index out of range' };
@@ -538,24 +332,20 @@ export async function respondInteraction(
           if (item.input && !item.input.checked) item.input.click();
           return { ok: true };
         })()`,
-        returnByValue: true,
-        userGesture: true
-      });
-      const selVal = (selRes.result as { value?: { ok?: boolean; detail?: string } } | undefined)?.value;
+        true
+      );
       if (!selVal?.ok) return { ok: false, detail: selVal?.detail || 'option click failed' };
 
       await sleep(120);
-      const subRes = await client.send('Runtime.evaluate', {
-        expression: `(() => { ${collectOptionsJs} if (!submitBtn) return { ok: false, detail: 'submit button not found' }; submitBtn.click(); return { ok: true }; })()`,
-        returnByValue: true,
-        userGesture: true
-      });
-      const subVal = (subRes.result as { value?: { ok?: boolean; detail?: string } } | undefined)?.value;
+      const subVal = await client.evalValue<{ ok?: boolean; detail?: string }>(
+        `(() => { ${collectOptionsJs} if (!submitBtn) return { ok: false, detail: 'submit button not found' }; submitBtn.click(); return { ok: true }; })()`,
+        true
+      );
       if (!subVal?.ok) return { ok: false, detail: subVal?.detail || 'submit click failed' };
     } else if (action.kind === 'writein_and_submit') {
       const idx = action.optionIndex;
-      const focusRes = await client.send('Runtime.evaluate', {
-        expression: `(() => {
+      const focusVal = await client.evalValue<{ ok?: boolean; detail?: string }>(
+        `(() => {
           ${collectOptionsJs}
           const item = items[${idx}] || items.find((x) => x.isWriteIn);
           if (!item || !item.textarea) return { ok: false, detail: 'writein textarea not found' };
@@ -565,10 +355,8 @@ export async function respondInteraction(
           item.textarea.select();
           return { ok: true };
         })()`,
-        returnByValue: true,
-        userGesture: true
-      });
-      const focusVal = (focusRes.result as { value?: { ok?: boolean; detail?: string } } | undefined)?.value;
+        true
+      );
       if (!focusVal?.ok) return { ok: false, detail: focusVal?.detail || 'writein focus failed' };
 
       await sleep(80);
@@ -576,17 +364,15 @@ export async function respondInteraction(
         await client.send('Input.insertText', { text: action.text.trim() });
       }
       await sleep(150);
-      const subRes = await client.send('Runtime.evaluate', {
-        expression: `(() => { ${collectOptionsJs} if (!submitBtn) return { ok: false, detail: 'submit button not found' }; submitBtn.click(); return { ok: true }; })()`,
-        returnByValue: true,
-        userGesture: true
-      });
-      const subVal = (subRes.result as { value?: { ok?: boolean; detail?: string } } | undefined)?.value;
+      const subVal = await client.evalValue<{ ok?: boolean; detail?: string }>(
+        `(() => { ${collectOptionsJs} if (!submitBtn) return { ok: false, detail: 'submit button not found' }; submitBtn.click(); return { ok: true }; })()`,
+        true
+      );
       if (!subVal?.ok) return { ok: false, detail: subVal?.detail || 'submit click failed' };
     } else if (action.kind === 'toggle_multi_and_submit') {
       const indicesJson = JSON.stringify(action.optionIndices);
-      const togRes = await client.send('Runtime.evaluate', {
-        expression: `(() => {
+      const togVal = await client.evalValue<{ ok?: boolean; detail?: string }>(
+        `(() => {
           ${collectOptionsJs}
           const want = new Set(${indicesJson});
           items.forEach((item, i) => {
@@ -599,28 +385,20 @@ export async function respondInteraction(
           });
           return { ok: true };
         })()`,
-        returnByValue: true,
-        userGesture: true
-      });
-      const togVal = (togRes.result as { value?: { ok?: boolean; detail?: string } } | undefined)?.value;
+        true
+      );
       if (!togVal?.ok) return { ok: false, detail: togVal?.detail || 'multi toggle failed' };
 
       await sleep(140);
-      const subRes = await client.send('Runtime.evaluate', {
-        expression: `(() => { ${collectOptionsJs} if (!submitBtn) return { ok: false, detail: 'submit button not found' }; submitBtn.click(); return { ok: true }; })()`,
-        returnByValue: true,
-        userGesture: true
-      });
-      const subVal = (subRes.result as { value?: { ok?: boolean; detail?: string } } | undefined)?.value;
+      const subVal = await client.evalValue<{ ok?: boolean; detail?: string }>(
+        `(() => { ${collectOptionsJs} if (!submitBtn) return { ok: false, detail: 'submit button not found' }; submitBtn.click(); return { ok: true }; })()`,
+        true
+      );
       if (!subVal?.ok) return { ok: false, detail: subVal?.detail || 'submit click failed' };
     }
 
     await sleep(250);
-    const afterRes = await client.send('Runtime.evaluate', {
-      expression: INSPECT_INTERACTION_EXPR,
-      returnByValue: true
-    });
-    const stillVisible = Boolean((afterRes.result as { value?: unknown } | undefined)?.value);
+    const stillVisible = Boolean(await client.evalValue<unknown>(INSPECT_INTERACTION_EXPR));
     return { ok: true, dismissed: !stillVisible };
   } catch (err) {
     return { ok: false, detail: err instanceof Error ? err.message : String(err) };

@@ -25,6 +25,8 @@ export interface DaemonServerOptions {
   getBotStatus?: () => { running: boolean; username?: string; pendingBindAvailable: boolean };
   onConfirmLobbyBind?: (code: string) => Promise<ConfirmBindResult>;
   onConfigUpdated?: () => void;
+  onNotifyOnceChanged?: (enabled: boolean) => void;
+  onServicePausedChanged?: (paused: boolean) => void;
   onShutdownRequested: () => void;
 }
 
@@ -115,6 +117,7 @@ export class DaemonServer {
       uptimeSec: Math.floor((Date.now() - this.startedAtMs) / 1000),
       connectedWindows: this.opts.registry.getCount(),
       globalNotifyOnce: syncMap.globalNotifyOnce,
+      servicePaused: Boolean(syncMap.servicePaused),
       activeTopics: this.opts.state.getActiveTopicCount(),
       totalTopics: this.opts.state.getTotalTopicCount(),
       telegramConfigured: this.opts.state.isTelegramConfigured(),
@@ -161,6 +164,14 @@ export class DaemonServer {
         case 'state:toggleNotifyOnce': {
           const next = this.opts.state.toggleGlobalNotifyOnce(msg.value);
           this.opts.logger.info('Notify-Once toggled via WS', { globalNotifyOnce: next });
+          this.opts.onNotifyOnceChanged?.(next);
+          this.broadcastStatus();
+          break;
+        }
+        case 'state:toggleServicePaused': {
+          const next = this.opts.state.toggleServicePaused(msg.value);
+          this.opts.logger.info('Remote service pause toggled via WS', { servicePaused: next });
+          this.opts.onServicePausedChanged?.(next);
           this.broadcastStatus();
           break;
         }
@@ -216,8 +227,18 @@ export class DaemonServer {
     if (req.method === 'POST' && url.pathname === '/notify-once') {
       const body = (await this.readJsonBody(req)) as { value?: boolean };
       const next = this.opts.state.toggleGlobalNotifyOnce(body.value);
+      this.opts.onNotifyOnceChanged?.(next);
       this.broadcastStatus();
       this.sendJson(res, 200, { ok: true, globalNotifyOnce: next });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/service-paused') {
+      const body = (await this.readJsonBody(req)) as { value?: boolean };
+      const next = this.opts.state.toggleServicePaused(body.value);
+      this.opts.onServicePausedChanged?.(next);
+      this.broadcastStatus();
+      this.sendJson(res, 200, { ok: true, servicePaused: next });
       return;
     }
 

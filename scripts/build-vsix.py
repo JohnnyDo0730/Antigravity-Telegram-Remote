@@ -57,10 +57,18 @@ required_files = [
 ]
 
 optional_files = [
-    ("dist/cdp-injector.js", os.path.join(EXT_DIR, "dist", "cdp-injector.js")),
-    ("dist/cdp-injector.js.map", os.path.join(EXT_DIR, "dist", "cdp-injector.js.map")),
-    ("dist/cdp-interaction.js", os.path.join(EXT_DIR, "dist", "cdp-interaction.js")),
-    ("dist/cdp-interaction.js.map", os.path.join(EXT_DIR, "dist", "cdp-interaction.js.map")),
+    ("dist/cdp-prompt-input.js", os.path.join(EXT_DIR, "dist", "cdp-prompt-input.js")),
+    ("dist/cdp-prompt-input.js.map", os.path.join(EXT_DIR, "dist", "cdp-prompt-input.js.map")),
+    ("dist/cdp-approval-ui.js", os.path.join(EXT_DIR, "dist", "cdp-approval-ui.js")),
+    ("dist/cdp-approval-ui.js.map", os.path.join(EXT_DIR, "dist", "cdp-approval-ui.js.map")),
+    ("dist/cdp-model-selector.js", os.path.join(EXT_DIR, "dist", "cdp-model-selector.js")),
+    ("dist/cdp-model-selector.js.map", os.path.join(EXT_DIR, "dist", "cdp-model-selector.js.map")),
+    ("dist/cdp-slash-commands.js", os.path.join(EXT_DIR, "dist", "cdp-slash-commands.js")),
+    ("dist/cdp-slash-commands.js.map", os.path.join(EXT_DIR, "dist", "cdp-slash-commands.js.map")),
+    ("dist/cdp-sidebar-projects.js", os.path.join(EXT_DIR, "dist", "cdp-sidebar-projects.js")),
+    ("dist/cdp-sidebar-projects.js.map", os.path.join(EXT_DIR, "dist", "cdp-sidebar-projects.js.map")),
+    ("dist/cdp-conversation-undo.js", os.path.join(EXT_DIR, "dist", "cdp-conversation-undo.js")),
+    ("dist/cdp-conversation-undo.js.map", os.path.join(EXT_DIR, "dist", "cdp-conversation-undo.js.map")),
     ("dist/extension.js.map", os.path.join(EXT_DIR, "dist", "extension.js.map")),
     ("dist/daemon.js.map", os.path.join(EXT_DIR, "dist", "daemon.js.map")),
 ]

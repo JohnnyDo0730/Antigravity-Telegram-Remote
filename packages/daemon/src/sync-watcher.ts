@@ -10,6 +10,7 @@ import {
 
 export class SyncWatcher {
   private timer: NodeJS.Timeout | null = null;
+  private enabled = false;
   private ticking = false;
   private readonly lastCheckMsByTopic = new Map<number, number>();
 
@@ -23,18 +24,54 @@ export class SyncWatcher {
     }
   ) {}
 
+  isPolling(): boolean {
+    return this.timer !== null;
+  }
+
+  shouldPoll(): boolean {
+    if (!this.enabled) return false;
+    if (this.opts.state.isServicePaused()) return false;
+    if (!this.opts.bot.isRunning()) return false;
+    const syncMap = this.opts.state.getSyncMap();
+    if (syncMap.globalNotifyOnce) return true;
+    return this.opts.state.listTopics().some((t) => t.state === 'ACTIVE' || t.notifyOnce);
+  }
+
   start(): void {
-    if (this.timer) return;
-    const interval = this.opts.pollIntervalMs ?? 2000;
-    this.timer = setInterval(() => {
-      void this.tick();
-    }, interval);
+    this.enabled = true;
+    this.syncSchedule();
   }
 
   stop(): void {
+    this.enabled = false;
+    this.clearTimer(false);
+  }
+
+  /**
+   * Event-driven scheduler: starts the 2s polling timer ONLY while at least one Topic is ACTIVE
+   * or Notify-Once is armed; clears the interval completely (zero idle wakeups) when all idle.
+   */
+  syncSchedule(): void {
+    if (this.shouldPoll()) {
+      if (!this.timer) {
+        const interval = this.opts.pollIntervalMs ?? 2000;
+        this.timer = setInterval(() => {
+          void this.tick();
+        }, interval);
+        this.opts.logger.info('SyncWatcher started on-demand polling', { intervalMs: interval });
+      }
+    } else {
+      this.clearTimer(true);
+    }
+  }
+
+  private clearTimer(logSleep: boolean): void {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
+      if (logSleep) {
+        this.opts.logger.info('SyncWatcher entered idle sleep (no active topics or notify-once)');
+      }
     }
   }
 
@@ -166,6 +203,7 @@ export class SyncWatcher {
       });
     } finally {
       this.ticking = false;
+      this.syncSchedule();
     }
   }
 }

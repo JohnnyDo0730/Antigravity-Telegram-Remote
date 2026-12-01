@@ -1,6 +1,6 @@
 import WebSocket from 'ws';
 
-interface CdpTarget {
+export interface CdpTarget {
   id: string;
   parentId?: string;
   type: string;
@@ -15,7 +15,11 @@ interface CdpResponse {
   error?: { code?: number; message?: string };
 }
 
-class MiniCdpClient {
+export function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export class MiniCdpClient {
   private ws: WebSocket | null = null;
   private nextId = 1;
   private readonly pending = new Map<
@@ -23,7 +27,7 @@ class MiniCdpClient {
     { resolve: (val: Record<string, unknown>) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
   >();
 
-  async connect(wsUrl: string, timeoutMs = 3000): Promise<void> {
+  async connect(wsUrl: string, timeoutMs = 2500): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
@@ -84,6 +88,28 @@ class MiniCdpClient {
     });
   }
 
+  async evalValue<T = unknown>(expression: string, userGesture = false): Promise<T | undefined> {
+    const res = await this.send('Runtime.evaluate', { expression, returnByValue: true, userGesture });
+    return (res.result as { value?: T } | undefined)?.value;
+  }
+
+  async dispatchKey(key: string, code: string, vk: number): Promise<void> {
+    await this.send('Input.dispatchKeyEvent', {
+      type: 'rawKeyDown',
+      key,
+      code,
+      windowsVirtualKeyCode: vk,
+      nativeVirtualKeyCode: vk
+    });
+    await this.send('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key,
+      code,
+      windowsVirtualKeyCode: vk,
+      nativeVirtualKeyCode: vk
+    });
+  }
+
   close(): void {
     if (this.ws) {
       try {
@@ -96,37 +122,7 @@ class MiniCdpClient {
   }
 }
 
-const FOCUS_LEXICAL_EXPR = `(() => {
-  const selectors = [
-    '[data-lexical-editor="true"][contenteditable="true"]',
-    'div[contenteditable="true"][role="textbox"]',
-    '[contenteditable="true"]'
-  ];
-  for (const sel of selectors) {
-    const els = Array.from(document.querySelectorAll(sel));
-    const visible = els.filter((el) => {
-      const r = el.getBoundingClientRect();
-      const style = window.getComputedStyle(el);
-      return r.width > 80 && r.height > 16 && style.visibility !== 'hidden' && style.display !== 'none';
-    });
-    if (visible.length > 0) {
-      const target = visible[visible.length - 1];
-      target.focus();
-      const selObj = window.getSelection();
-      if (selObj) {
-        const range = document.createRange();
-        range.selectNodeContents(target);
-        range.collapse(false);
-        selObj.removeAllRanges();
-        selObj.addRange(range);
-      }
-      return { found: true, selector: sel, count: visible.length };
-    }
-  }
-  return { found: false };
-})()`;
-
-async function fetchTargets(port: number): Promise<CdpTarget[]> {
+export async function fetchAllTargets(port: number): Promise<CdpTarget[]> {
   const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
     signal: AbortSignal.timeout(1200)
   });
@@ -150,10 +146,16 @@ function findAncestorPageId(target: CdpTarget, byId: Map<string, CdpTarget>): st
   return cur?.parentId;
 }
 
-function rankTargets(targets: CdpTarget[], workspaceHint?: string, conversationId?: string): CdpTarget[] {
+export async function fetchRankedChatTargets(
+  port: number,
+  options?: { workspaceHint?: string; conversationId?: string; includePages?: boolean }
+): Promise<CdpTarget[]> {
+  const targets = await fetchAllTargets(port);
+  if (targets.length === 0) return [];
+
   const byId = new Map<string, CdpTarget>(targets.map((t) => [t.id, t]));
-  const hintLower = workspaceHint?.trim().toLowerCase();
-  const convNeedle = conversationId ? `/c/${conversationId}`.toLowerCase() : '';
+  const hintLower = options?.workspaceHint?.trim().toLowerCase();
+  const convNeedle = options?.conversationId ? `/c/${options.conversationId}`.toLowerCase() : '';
 
   const nonDevtoolsPages = targets.filter(
     (t) => t.type === 'page' && !(t.url || '').toLowerCase().startsWith('devtools://')
@@ -170,23 +172,29 @@ function rankTargets(targets: CdpTarget[], workspaceHint?: string, conversationI
     }
   }
 
-  let withWs = targets.filter(
+  let candidates = targets.filter(
     (t) =>
       typeof t.webSocketDebuggerUrl === 'string' &&
-      (t.type === 'iframe' || t.type === 'webview' || t.type === 'page') &&
+      (t.type === 'iframe' || t.type === 'webview' || (Boolean(options?.includePages) && t.type === 'page')) &&
       !(t.url || '').toLowerCase().startsWith('devtools://')
   );
 
-  // When multiple IDE windows are open and we matched the exact target workspace's page,
-  // exclude targets explicitly parented to OTHER IDE windows so we never inject into the wrong window.
+  // Strictly scope to the target workspace window's targets when multiple IDE windows are open
   if (matchedPageIds.size > 0) {
-    const ownedOrUnknown = withWs.filter((t) => {
+    const owned = candidates.filter((t) => {
       const ancestor = findAncestorPageId(t, byId);
-      if (!ancestor) return true;
-      return matchedPageIds.has(ancestor) || !allPageIds.has(ancestor);
+      return Boolean(ancestor && matchedPageIds.has(ancestor));
     });
-    if (ownedOrUnknown.length > 0) {
-      withWs = ownedOrUnknown;
+    if (owned.length > 0) {
+      candidates = owned;
+    } else {
+      const notOtherWindow = candidates.filter((t) => {
+        const ancestor = findAncestorPageId(t, byId);
+        return !ancestor || !allPageIds.has(ancestor);
+      });
+      if (notOtherWindow.length > 0) {
+        candidates = notOtherWindow;
+      }
     }
   }
 
@@ -204,82 +212,32 @@ function rankTargets(targets: CdpTarget[], workspaceHint?: string, conversationI
     if (convNeedle && url.includes(convNeedle)) s += 10;
     if (url.includes('vscode-webview') || url.includes('antigravity') || url.includes('jetski')) s += 30;
     if (hintLower && title.includes(hintLower)) s += 25;
-    if (url.startsWith('devtools://')) s -= 200;
     return s;
   };
 
-  return withWs.sort((a, b) => score(b) - score(a));
+  return candidates.sort((a, b) => score(b) - score(a));
 }
 
-export const name = 'cdp_input_insert_text';
-
-export async function isAvailable(port: number): Promise<boolean> {
-  if (!port || port <= 0) return false;
-  try {
-    const targets = await fetchTargets(port);
-    return targets.length > 0;
-  } catch {
-    return false;
-  }
-}
-
-export async function injectText(
+export async function connectToChatIframe(
   port: number,
-  prompt: string,
-  options?: { workspaceHint?: string; conversationId?: string; pressEnter?: boolean }
-): Promise<{ ok: boolean; detail?: string }> {
-  const targets = rankTargets(await fetchTargets(port), options?.workspaceHint, options?.conversationId);
-  if (targets.length === 0) {
-    return { ok: false, detail: `no CDP targets on 127.0.0.1:${port}` };
-  }
-
+  workspaceHint?: string
+): Promise<MiniCdpClient | null> {
+  const targets = await fetchRankedChatTargets(port, { workspaceHint }).catch(() => []);
   for (const target of targets) {
     if (!target.webSocketDebuggerUrl) continue;
     const client = new MiniCdpClient();
     try {
-      await client.connect(target.webSocketDebuggerUrl, 2500);
-      const evalRes = await client.send('Runtime.evaluate', {
-        expression: FOCUS_LEXICAL_EXPR,
-        returnByValue: true,
-        userGesture: true
-      });
-      const val = (evalRes.result as { value?: { found?: boolean; selector?: string } } | undefined)?.value;
-      if (!val?.found) {
-        continue;
+      await client.connect(target.webSocketDebuggerUrl, 2200);
+      const hasChat = await client.evalValue<boolean>(
+        `Boolean(document.querySelector('[data-testid="model-selector-trigger"], [data-lexical-editor="true"]'))`
+      );
+      if (hasChat) {
+        return client;
       }
-
-      if (prompt) {
-        await client.send('Input.insertText', { text: prompt });
-      }
-
-      if (options?.pressEnter) {
-        await new Promise((r) => setTimeout(r, 120));
-        await client.send('Input.dispatchKeyEvent', {
-          type: 'rawKeyDown',
-          key: 'Enter',
-          code: 'Enter',
-          windowsVirtualKeyCode: 13,
-          nativeVirtualKeyCode: 13
-        });
-        await client.send('Input.dispatchKeyEvent', {
-          type: 'keyUp',
-          key: 'Enter',
-          code: 'Enter',
-          windowsVirtualKeyCode: 13,
-          nativeVirtualKeyCode: 13
-        });
-      }
-
-      return {
-        ok: true,
-        detail: `target=${target.type}(${(target.title || target.url || '').slice(0, 40)}), parent=${target.parentId ? target.parentId.slice(0, 8) : 'none'}, sel=${val.selector}`
-      };
     } catch {
       // Try next target
-    } finally {
-      client.close();
     }
+    client.close();
   }
-
-  return { ok: false, detail: `lexical editor not found across ${targets.length} CDP targets` };
+  return null;
 }

@@ -13,6 +13,7 @@ import { ensureHomeDir, writeJsonAtomic, type DaemonPaths } from './paths.js';
 const DEFAULT_SYNC_MAP: SyncMap = {
   version: 1,
   globalNotifyOnce: false,
+  servicePaused: false,
   projectAliases: {},
   projects: {},
   topics: {}
@@ -96,6 +97,17 @@ export class StateManager {
   toggleGlobalNotifyOnce(value?: boolean): boolean {
     const next = typeof value === 'boolean' ? value : !this.syncMap.globalNotifyOnce;
     this.syncMap.globalNotifyOnce = next;
+    this.saveSyncMap();
+    return next;
+  }
+
+  isServicePaused(): boolean {
+    return Boolean(this.syncMap.servicePaused);
+  }
+
+  toggleServicePaused(value?: boolean): boolean {
+    const next = typeof value === 'boolean' ? value : !this.syncMap.servicePaused;
+    this.syncMap.servicePaused = next;
     this.saveSyncMap();
     return next;
   }

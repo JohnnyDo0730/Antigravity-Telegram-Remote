@@ -9,6 +9,7 @@ export interface DaemonConfig {
   pullPageSize: number;
   daemonPort: number;
   idleShutdownMs: number;
+  remoteModePrompt: string;
 }
 
 export const DEFAULT_DAEMON_CONFIG: DaemonConfig = {
@@ -19,7 +20,8 @@ export const DEFAULT_DAEMON_CONFIG: DaemonConfig = {
   activeTimeoutMinutes: 30,
   pullPageSize: 8,
   daemonPort: 48921,
-  idleShutdownMs: 12_000
+  idleShutdownMs: 12_000,
+  remoteModePrompt: ''
 };
 
 export interface ProjectMapping {
@@ -52,6 +54,7 @@ export interface TopicBinding {
 export interface SyncMap {
   version: 1;
   globalNotifyOnce: boolean;
+  servicePaused?: boolean;
   lobbyTopicId?: number;
   projectAliases?: Record<string, string>;
   projects: Record<string, ProjectMapping>;
@@ -81,6 +84,7 @@ export interface DaemonStatusSnapshot {
   uptimeSec: number;
   connectedWindows: number;
   globalNotifyOnce: boolean;
+  servicePaused: boolean;
   activeTopics: number;
   totalTopics: number;
   telegramConfigured: boolean;
@@ -179,4 +183,83 @@ export interface InteractionRespondResult {
   ok: boolean;
   dismissed?: boolean;
   detail?: string;
+}
+
+export interface ModelSubOption {
+  index: number;
+  label: string;
+  active: boolean;
+}
+
+export interface ModelMenuItem {
+  index: number;
+  rawText: string;
+  displayName: string;
+  currentSubLabel?: string;
+  subHeader?: string;
+  subOptions: ModelSubOption[];
+}
+
+export interface ModelListResult {
+  available: boolean;
+  currentModel: string;
+  models: ModelMenuItem[];
+  error?: string;
+}
+
+export interface ModelSelectResult {
+  ok: boolean;
+  currentModel?: string;
+  detail?: string;
+}
+
+export interface SlashCommandItem {
+  name: string;
+  description: string;
+}
+
+export interface SlashCommandListResult {
+  available: boolean;
+  commands: SlashCommandItem[];
+  error?: string;
+}
+
+export interface SidebarConversationProject {
+  conversationId: string;
+  title: string;
+  projectName: string;
+}
+
+export interface SidebarProjectsResult {
+  available: boolean;
+  items: SidebarConversationProject[];
+  error?: string;
+}
+
+export interface UndoCheckpointItem {
+  index: number;
+  promptPreview: string;
+  timeLabel: string;
+  fingerprint: string;
+}
+
+export interface UndoListResult {
+  available: boolean;
+  items: UndoCheckpointItem[];
+  error?: string;
+}
+
+export interface UndoPreviewResult {
+  ok: boolean;
+  hasFileChanges: boolean;
+  affectedFiles: string[];
+  summaryText: string;
+  error?: string;
+}
+
+export interface UndoExecuteResult {
+  ok: boolean;
+  detail?: string;
+  restoredPromptText?: string;
+  inputCleared?: boolean;
 }

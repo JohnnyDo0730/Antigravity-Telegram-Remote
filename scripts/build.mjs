@@ -7,14 +7,34 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const extDistDir = path.join(rootDir, 'packages', 'extension', 'dist');
 const optionalAdapters = [
   {
-    name: 'cdp-injector.js',
-    entry: path.join(rootDir, 'packages', 'extension', 'src', 'adapters', 'cdp-injector.ts'),
-    out: path.join(extDistDir, 'cdp-injector.js')
+    name: 'cdp-prompt-input.js',
+    entry: path.join(rootDir, 'packages', 'extension', 'src', 'adapters', 'cdp-prompt-input.ts'),
+    out: path.join(extDistDir, 'cdp-prompt-input.js')
   },
   {
-    name: 'cdp-interaction.js',
-    entry: path.join(rootDir, 'packages', 'extension', 'src', 'adapters', 'cdp-interaction.ts'),
-    out: path.join(extDistDir, 'cdp-interaction.js')
+    name: 'cdp-approval-ui.js',
+    entry: path.join(rootDir, 'packages', 'extension', 'src', 'adapters', 'cdp-approval-ui.ts'),
+    out: path.join(extDistDir, 'cdp-approval-ui.js')
+  },
+  {
+    name: 'cdp-model-selector.js',
+    entry: path.join(rootDir, 'packages', 'extension', 'src', 'adapters', 'cdp-model-selector.ts'),
+    out: path.join(extDistDir, 'cdp-model-selector.js')
+  },
+  {
+    name: 'cdp-slash-commands.js',
+    entry: path.join(rootDir, 'packages', 'extension', 'src', 'adapters', 'cdp-slash-commands.ts'),
+    out: path.join(extDistDir, 'cdp-slash-commands.js')
+  },
+  {
+    name: 'cdp-sidebar-projects.js',
+    entry: path.join(rootDir, 'packages', 'extension', 'src', 'adapters', 'cdp-sidebar-projects.ts'),
+    out: path.join(extDistDir, 'cdp-sidebar-projects.js')
+  },
+  {
+    name: 'cdp-conversation-undo.js',
+    entry: path.join(rootDir, 'packages', 'extension', 'src', 'adapters', 'cdp-conversation-undo.ts'),
+    out: path.join(extDistDir, 'cdp-conversation-undo.js')
   }
 ];
 

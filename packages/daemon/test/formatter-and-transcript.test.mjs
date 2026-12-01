@@ -15,7 +15,8 @@ import {
   extractWorkspaceVotesFromTranscript,
   inferWorkspaceFromTranscript,
   readTranscriptEvents,
-  readTranscriptTurns
+  readTranscriptTurns,
+  resolveWorkspaceForProjectName
 } from '../dist/transcript.js';
 
 test('markdownToTelegramHtml preserves code blocks, escapes HTML, and neutralizes file:// links', () => {
@@ -366,4 +367,35 @@ test('discoverEditorWorkspaces resolves exact parent workspace over nested git s
   } finally {
     fs.rmSync(fakeHome, { recursive: true, force: true });
   }
+});
+
+test('resolveWorkspaceForProjectName maps authoritative sidebar project names without parent hijacking', () => {
+  const known = [
+    '/home/user/02_grad/01_research',
+    '/home/user/02_grad/01_research/05_FDP-Swap',
+    '/home/user/02_grad/S1_virtualization/Final_Porject',
+    '/home/user/work/app',
+    '/home/user/personal/app'
+  ];
+
+  // Exact unique match resolves immediately without needing transcript votes
+  assert.equal(
+    resolveWorkspaceForProjectName('05_FDP-Swap', known),
+    '/home/user/02_grad/01_research/05_FDP-Swap'
+  );
+  assert.equal(
+    resolveWorkspaceForProjectName('Final_Porject', known),
+    '/home/user/02_grad/S1_virtualization/Final_Porject'
+  );
+
+  // Tie-breaking when two workspaces share the same basename
+  const votes = new Map([
+    ['/home/user/work/app', 4],
+    ['/home/user/personal/app', 20]
+  ]);
+  assert.equal(resolveWorkspaceForProjectName('app', known, votes), '/home/user/personal/app');
+
+  // Unknown project name never gets hijacked by an unrelated parent workspace in transcript votes
+  const unrelatedVotes = new Map([['/home/user/02_grad/01_research', 50]]);
+  assert.equal(resolveWorkspaceForProjectName('BrandNewProject', known, unrelatedVotes), undefined);
 });

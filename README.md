@@ -46,27 +46,31 @@
 
 ### 2. 控制大廳（Lobby）專屬指令
 
-| 指令 | 用法 | 功能說明 |
-| :--- | :--- | :--- |
-| `/link_topic` | `/link_topic [關鍵字]` | 列出最近 100 筆 Antigravity 對話（依最後更新時間倒序），點編號即可建立對應 Topic（預設保持 `💤 IDLE` 並**自動帶入最新 1 輪對話快照**），支援分頁（`More ➡️`）與已刪 Topic 自動清理。 |
-| `/new_topic` | `/new_topic` 或 `/new_topic 1 第一筆Prompt` | 互動選擇專案或單行建立新對話並自動開好對應 Topic（搭配 CDP 模式可直接接續對話）。 |
-| `/alias` | `/alias` 或 `/alias 1 專案別名` | 互動選擇專案設定短別名（輸入 `-` 或 `reset` 可還原原名），自動套用於 `/link_topic`、`/new_topic`、`/list` 並即時重新命名已綁定的 Topic 標題（格式 `💬 [別名] 對話標題`）。 |
-| `/list` | `/list` | 列出所有已與 Telegram Topic 綁定的對話、所屬專案與 Active / Idle 狀態。 |
-| `/status` | `/status` | 檢視本機 Daemon 狀態（PID、已連線 IDE 視窗數、開啟的工作區、CDP 連線狀態與 Notify-Once 狀態）。 |
+| 指令 | 功能說明 |
+| :--- | :--- |
+| `/link_topic` | 列出最近 100 筆 Antigravity 對話（依最後更新時間倒序），點擊編號即可連結成對應 Topic（預設保持 `💤 IDLE` 並**自動帶入最新 1 輪對話快照**），支援分頁（`More ➡️`）與已刪 Topic 自動清理。 |
+| `/new_topic` | 跳出專案列表，點擊編號後直接輸入第一句提示詞，即於 IDE 建立全新對話並自動開好對應 Topic（搭配 CDP 模式可直接接續對話）。 |
+| `/alias` | 跳出專案列表，點擊編號後直接輸入簡短別名（輸入 `-` 或 `reset` 可還原原名），自動套用於各清單並即時重新命名已綁定的 Topic 標題（格式 `💬 [別名] 對話標題`）。 |
+| `/list` | 列出所有已與 Telegram Topic 綁定的對話、所屬專案與 Active / Idle 狀態。 |
+| `/status` | 檢視本機 Daemon 狀態（PID、已連線 IDE 視窗數、開啟的工作區、CDP 連線狀態與 Notify-Once 狀態）。 |
 
 ### 3. 對話 Topic 專屬指令與互動
 
-| 指令 / 操作 | 用法 | 功能說明 |
-| :--- | :--- | :--- |
-| **直接傳送文字** | 輸入任意訊息 | 遠端送出 Prompt 並喚醒為 `💬 ACTIVE`。若從 IDLE 喚醒且期間主機端有新對話，會附上精簡未讀輪數提示；若目標專案未開任何 IDE 視窗，會顯示警告並提供「📂 在 IDE 新視窗開啟該專案」按鈕。 |
-| **直接傳送圖片** | 上傳圖片（可附說明文字） | 自動下載圖片至該對話專屬的 `scratch/tg-media/` 安全暫存目錄，並指示 Agent 讀取分析（不污染專案 Git）。 |
-| `/sync` | `/sync [輪數]` | 同步最近 1～10 輪完整對話（**1 輪 = 1 組使用者提問 + Agent 回覆**，預設 1 輪；自動同步主機端輸入的 Prompt 而不重複回顯 Telegram 發送的訊息）並進入 `💬 ACTIVE`。 |
-| `/notify` | `/notify` | 切換單次提醒（Notify-Once）開關，與 IDE 狀態列雙向即時同步；開啟後中途權限確認／提問卡片會 `@username 🔔` 提醒（但不消耗標籤），直到本輪最終回覆完成才自動復歸為 OFF。 |
-| `/diff` | `/diff` | 重新檢視本輪（最近一輪）AI 修改的檔案 `+ / -` 摘要卡片，可下載完整 `.diff` 檔或進行 Accept / Reject。 |
-| `/stop` | `/stop` | 中斷該對話目前正在執行的 Agent 生成流程（對應 IDE Interrupt 指令）。 |
-| `/idle` | `/idle` | 手動將該 Topic 切換為 `💤 IDLE` 休眠狀態（停止背景主動推送，仍可隨時發訊息或 `/sync` 喚醒）。 |
-| `/unlink_topic` | `/unlink_topic` | 解除該 Topic 與 Antigravity 對話的綁定並刪除該 Topic（保留本機對話紀錄）。 |
-| `/delete_topic` | `/delete_topic` | 跳出 60 秒二次確認卡，可選擇**永久刪除本機對話＋Topic**或**封存（Archive）本機對話＋刪 Topic**（若 Agent 執行中會自動擋下提醒先 `/stop`），完成後於 #控制大廳留存一行紀錄。 |
+| 指令 / 操作 | 功能說明 |
+| :--- | :--- |
+| **直接傳送文字** | 遠端送出 Prompt 並喚醒為 `💬 ACTIVE`。若從 IDLE 喚醒且期間主機端有新對話，會附上精簡未讀輪數提示；若目標專案未開任何 IDE 視窗，會顯示警告並提供「📂 在 IDE 新視窗開啟該專案」按鈕。 |
+| **直接傳送圖片** | 自動下載圖片至該對話專屬的 `scratch/tg-media/` 安全暫存目錄，並指示 Agent 讀取分析（不污染專案 Git）。 |
+| `/sync` | 同步最新對話（**1 輪 = 1 組使用者提問 + Agent 回覆**；自動同步主機端輸入的 Prompt 而不重複回顯 Telegram 訊息）並進入 `💬 ACTIVE`。 |
+| `/model` | 兩階段互動切換目前模型與思考程度（先選模型，再依該模型實際支援的思考程度如 Low / Medium / High / Extra High 點選切換；需啟用 CDP）。 |
+| `/agent_cmd` | 動態讀取 Antigravity 原生支援的所有 `/` 指令（如 `/btw`、`/compact`、`/plan`、`/goal` 與各 Skills），點選後自動套用於下一則 Prompt 開頭，亦可點按鈕直接執行或取消（需啟用 CDP）。 |
+| `/remote_mode` | 互動選擇插入「遠端手機操作模式」或「已回到電腦前」提示詞（告知 Agent 目前可做與暫不方便做的操作，不影響回覆詳細度），預設附於下一則訊息開頭或直接送出；可於設定自訂文案。 |
+| `/notify` | 切換單次提醒（Notify-Once）開關，與 IDE 狀態列雙向即時同步；開啟後中途權限確認／提問卡片會 `@username 🔔` 提醒（但不消耗標籤），直到本輪最終回覆完成才自動復歸為 OFF。 |
+| `/diff` | 重新檢視本輪（最近一輪）AI 修改的檔案 `+ / -` 摘要卡片，可下載完整 `.diff` 檔或進行 Accept / Reject。 |
+| `/undo` | 互動選擇最近 6 輪內的對話 Checkpoint，先預覽受影響檔案清單並附 60 秒二次確認，可選擇「還原對話＋檔案」或「僅還原對話（保留檔案）」，完成後自動對齊同步游標（需啟用 CDP）。 |
+| `/stop` | 中斷該對話目前正在執行的 Agent 生成流程（對應 IDE Interrupt 指令）。 |
+| `/idle` | 手動將該 Topic 切換為 `💤 IDLE` 休眠狀態（停止背景主動推送，仍可隨時發訊息或 `/sync` 喚醒）。 |
+| `/unlink_topic` | 解除該 Topic 與 Antigravity 對話的綁定並刪除該 Topic（保留本機對話紀錄）。 |
+| `/delete_topic` | 跳出 60 秒二次確認卡，可選擇**永久刪除本機對話＋Topic**或**封存（Archive）本機對話＋刪 Topic**（若 Agent 執行中會自動擋下提醒先 `/stop`），完成後於 #控制大廳留存一行紀錄。 |
 
 ---
 
@@ -78,8 +82,8 @@
 | **Markdown 渲染、表格轉換與長文附件** | AI 回覆自動轉換為乾淨的 Telegram HTML（保留程式碼區塊與格式，並自動將 Markdown 表格轉為窄表對齊 `<pre>` 或手機友善結構化卡片）；單則回覆超過 3,800 字元時，自動改以 `.md` 文件附件送出，避免截斷。 |
 | **出站圖片回傳** | 當 Agent 在回覆中產生或引用本機圖片檔（如圖表、截圖）時，自動將圖片直接推送至對應 Telegram Topic。 |
 | **本輪更動審核卡片** | 直接解析對話 `transcript_full.jsonl` 擷取「本輪」實際修改（不混入專案原本未追蹤的 Git 檔案），以精簡 `+N / -M` 清單呈現，並提供：`📄 下載本輪 Diff 檔`、`✅ 接受所有變更 (Accept All)`、`❌ 拒絕所有變更 (Reject All)`。每輪接受／拒絕後會鎖定狀態並保留原卡片 HTML 排版。 |
-| **原生權限審批與互動提問同步（v0.4）** | 透過獨立可抽離的 `dist/cdp-interaction.js` 直接精準鎖定 `/c/<conversationId>` 聊天 `iframe`，**僅針對 `ACTIVE`（或開啟 Notify-Once）的對話**偵測原生彈出的權限確認卡（Yes / Always Allow / No）與 `ask_question` 選擇題（單選、複選、附說明文字輸入、Skip），推送 Telegram 按鈕並直接觸發原生元件。**對非遠端桌面對話零干擾、不截斷原生權限白名單、無逾時限制**；若已在電腦端點擊，手機按鈕會自動更新為「💻 已於電腦端處理完成」。 |
-| **CDP 模式 vs 剪貼簿模式** | **CDP 模式（推薦）**：透過本機 `127.0.0.1:9222` 使用 `Input.insertText` 直接寫入對話框，支援 `/new_topic` 新對話、冷啟動免先點輸入框、滑鼠移動／鎖屏不受影響、完全不碰剪貼簿；且模組完全獨立（移除 `dist/cdp-injector.js` 不會報錯，自動退回剪貼簿模式）。<br>**剪貼簿模式（內建備援）**：免額外啟動參數，但受限於 Chromium 安全機制，IDE 重啟後或新對話需手動點過輸入框一次才能成功送出。 |
+| **原生權限審批與互動提問同步（v0.4）** | 透過獨立可抽離的 `dist/cdp-approval-ui.js` 直接鎖定目標專案視窗的聊天 `iframe`，**僅針對 `ACTIVE`（或開啟 Notify-Once）的對話**偵測原生彈出的權限確認卡（Yes / Always Allow / No）與 `ask_question` 選擇題（單選、複選、附說明文字輸入、Skip），推送 Telegram 按鈕並直接觸發原生元件。**對非遠端桌面對話零干擾、不截斷原生權限白名單、無逾時限制**；若已在電腦端點擊，手機按鈕會自動更新為「💻 已於電腦端處理完成」。 |
+| **CDP 模式 vs 剪貼簿模式** | **CDP 模式（推薦）**：透過本機 `127.0.0.1:9222` 載入 6 支各自獨立可抽離的模組（`cdp-prompt-input.js`、`cdp-approval-ui.js`、`cdp-model-selector.js`、`cdp-slash-commands.js`、`cdp-sidebar-projects.js`、`cdp-conversation-undo.js`），支援 `/new_topic` 新對話、冷啟動免先點輸入框、不碰剪貼簿、原生權限審批、模型切換、原生 `/` 指令、側欄精準專案對照與跨輪 `/undo` 還原；移除任一模組均不報錯且自動降級。<br>**剪貼簿模式（內建備援）**：免額外啟動參數，但受限於 Chromium 安全機制，IDE 重啟後或新對話需手動點過輸入框一次才能成功送出。 |
 | **非破壞性獨立捷徑** | 步驟 3 建立名為 **`Antigravity IDE (Agy-TGR)`** 的獨立捷徑，不改寫任何原始系統捷徑，且可隨時於選單內一鍵移除。 |
 | **一鍵 CDP 重啟** | 由本機 Daemon 記錄目前所有開啟的工作區，待 IDE 視窗正常關閉後（若有未存檔檔案會先提示存檔），以乾淨環境變數自動帶入 `--remote-debugging-port` 重新開啟工作區。 |
 
@@ -93,11 +97,13 @@
 | :--- | :--- |
 | `Agy-TGR: Open Control Menu` | 開啟主控制選單（同點擊右下角 `Agy-TGR`） |
 | `Agy-TGR: Toggle Notify-Once` | 切換單次 `@username` 穿透靜音通知 |
+| `Agy-TGR: Pause / Resume Remote Service` | 免重載 IDE 手動暫停／恢復 Telegram Bot Polling 與背景同步 |
 | `Agy-TGR: Configure Telegram Settings` | 依目前進度自動導向步驟 1 / 2 / 3 設定精靈 |
 | `Agy-TGR: Configure CDP Mode & Shortcut (Step 3)` | 開啟 CDP 遠端輸入模式與獨立捷徑設定 |
 | `Agy-TGR: Test Telegram Bot Connection` | 測試 Bot Token 與 Supergroup Forum 連線狀態 |
 | `Agy-TGR: Restart Local Daemon` | 重啟本機單例 Daemon（套用 Port 變更或排除異常） |
 | `Agy-TGR: Open Daemon Log` | 開啟 `~/.antigravity-tg-remote/daemon.log` 檢視日誌 |
+| `Agy-TGR: Reset & Clean Up All Local Data` | 反安裝前徹底清理（停止 Daemon、移除 CDP 捷徑、清除 Token／設定與 `~/.antigravity-tg-remote/`） |
 
 ### 擴展設定（`settings.json`）
 
@@ -110,6 +116,7 @@
 | `agyTgRemote.pullPageSize` | `8` | `/link_topic` 每頁顯示的對話筆數（`4–20`） |
 | `agyTgRemote.daemonPort` | `48921` | 本機單例 Daemon 監聽埠（僅綁定 `127.0.0.1`） |
 | `agyTgRemote.cdpPort` | `9222` | CDP 連線埠；設為 `0` 表示停用 CDP，一律改用剪貼簿模式 |
+| `agyTgRemote.remoteModePrompt` | `""` | `/remote_mode` 遠端模式自訂提示詞（留空則使用內建預設範本） |
 
 ---
 
@@ -143,6 +150,16 @@
 | **v0.4 互動審批** | `ask_question` 單選／複選／自訂文字輸入卡片同步 | ✅ | ⏳ | ⏳ | v0.4.1 實測通過 |
 | **v0.4 互動審批** | 電腦端手動點擊後自動清除手機端待確認按鈕 | ✅ | ⏳ | ⏳ | v0.4.1 實測通過 |
 | **v0.4 互動審批** | `/delete_topic` 二次確認（永久刪除／封存／執行中保護／大廳留存紀錄） | ✅ | ⏳ | ⏳ | v0.4.2 實測通過 |
+| **v0.4 互動審批** | Markdown 表格自動轉換（窄表對齊 `<pre>`／寬表條列卡片） | ✅ | ⏳ | ⏳ | v0.4.7 實測通過 |
+| **v0.5 模型與指令** | `/model` 兩階段動態讀取與切換模型／思考程度 | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
+| **v0.5 模型與指令** | `/agent_cmd` 動態讀取原生 `/` 指令並觸發原生指令標籤（Slash Pill） | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
+| **v0.5 模型與指令** | `/remote_mode` 遠端／回電腦模式提示詞（含 `[用戶輸入]` 分隔與直接送出） | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
+| **v0.5 模型與指令** | 多對話切換保護（主動操作自動切回、UI 排程佇列與背景輪詢防誤判） | ✅ | ⏳ | ⏳ | v0.5.1 實測通過（Accept 橫條跟隨原生切換行為） |
+| **v0.5 生命週期與清理** | 手動暫停／恢復遠端同步服務（免重載 IDE，多視窗狀態同步） | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
+| **v0.5 生命週期與清理** | `SyncWatcher` 按需喚醒（全 IDLE 停表）與 `daemon.log` 5 MB 自動輪替 | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
+| **v0.5 生命週期與清理** | 一鍵徹底重置並清理本機資料與重新安裝驗證 | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
+| **v0.5 精準專案對照** | `cdp-sidebar-projects.js` 直接讀取側欄原生專案名對應 `projectId` 與工作區路徑 | ✅ | ⏳ | ⏳ | v0.5.2 實測通過 |
+| **v0.5 跨輪還原** | `/undo` 選擇還原點、預覽受影響檔案、60 秒二次確認、清空 IDE 輸入框並回傳完整可複製原文 | 🔄 | ⏳ | ⏳ | v0.5.4 已實作，待複測 |
 
 ---
 
@@ -154,7 +171,7 @@
   - `config.json`：非機密設定快取與大廳綁定資訊
   - `sync_map.json`：Topic 與對話 ID 對應表
   - `daemon.json`：執行中 Daemon 的 PID、Port 與臨時 Auth Token（退出時自動清除）
-  - `daemon.log`：本機運作日誌
+  - `daemon.log`：本機運作日誌（單檔上限 5 MB，超過自動輪替保留一份 `daemon.log.1`）
 
 ---
 
@@ -168,7 +185,7 @@ packages/
 ├── daemon/      # 本機單例 Daemon（grammy Bot、Transcript 解析、Diff 擷取、WS Hub）
 └── extension/   # Antigravity / VS Code 擴展（Status Bar、設定精靈、IDE Bridge、可選 CDP 模組）
 scripts/
-├── build.mjs       # esbuild 打包 extension.js、daemon.js 與選用 cdp-injector.js
+├── build.mjs       # esbuild 打包 extension.js、daemon.js 與 6 支選用 CDP 模組
 └── build-vsix.py   # 封裝為單一 .vsix 安裝檔
 ```
 
@@ -190,7 +207,10 @@ npm run package:vsix
 ## 版本規劃（Roadmap）
 
 - **v0.3.x（已完成・Linux 全數通過）**：CDP 遠端輸入模式（含多視窗 `parentId` + `conversationId` 鎖定）、跨平台非破壞性獨立捷徑（`Antigravity IDE (Agy-TGR)`）、一鍵 CDP 重啟、`/alias` 專案別名、`/link_topic` & `/new_topic` 指令對齊、回合制 `/sync` 與跨 Workspace 視窗提醒。
-- **v0.4.x（已完成・Linux 全數通過）**：透過可抽離的 CDP 原生元件橋接（`cdp-interaction.js`）實作遠端權限審批與 `ask_question` 互動選擇題同步（支援單選、複選、附說明文字輸入、Skip、Notify-Once 提醒與桌面處理自動清按鈕），對非遠端對話零干擾且不截斷原生白名單。
+- **v0.4.x（已完成・Linux 全數通過）**：透過可抽離的 CDP 模組（`cdp-approval-ui.js`）實作遠端權限審批、互動提問同步、本機 Accept 後自動清按鈕、即時中間進度文字轉發、`/delete_topic` 與 Markdown 表格自動轉換。
+- **v0.5.x（進行中・Linux 驗證至 v0.5.2）**：新增 `cdp-model-selector.js`（`/model` 兩階段切換）、`cdp-slash-commands.js`（`/agent_cmd` 原生指令標籤）、`cdp-sidebar-projects.js`（側欄精準專案對照）、`cdp-conversation-undo.js`（`/undo` 跨輪還原＋預覽受影響檔案）、`/remote_mode`、多對話切換保護與 UI 排程佇列、手動暫停／恢復服務、反安裝前一鍵清理、按需啟動 `SyncWatcher` 與 `daemon.log` 5 MB 自動輪替。
 - **跨平台完整實測**：於 Windows 與 macOS 實測捷徑建立、一鍵 CDP 重啟與完整遠端流程並補齊上方相容性矩陣。
 - **未來改進方向**：
-  - **透過指令 Undo Agent 操作**（評估 `/accept`、`/reject` 快捷指令，或日後若 Antigravity 開放對話 Checkpoint 還原 API 時整合跨輪 Undo）。
+  - **在未聊過天的工作區或新建空白專案資料夾中直接開啟新對話**（整合 `storage.json` 與新視窗建立初始對話）。
+  - **Daemon 自動熱替換與 Port 變更自動重啟**：同版號重裝 `.vsix` 時透過 `buildHash` 自動替換舊 Daemon、修改 `agyTgRemote.daemonPort` 時自動重啟 Daemon 切換埠號（目前需手動點「重啟本機單例 Daemon」）。
+  - **多語系動態切換（i18n）**：支援擴展端與 Telegram 端依設定（`auto` / `zh-TW` / `en`）動態切換中英文介面與指令說明。

@@ -6,7 +6,14 @@ import type {
   IdeRpcMethod,
   InteractionRespondResult,
   InteractionResponseAction,
-  PendingInteractionCard
+  ModelListResult,
+  ModelSelectResult,
+  PendingInteractionCard,
+  SidebarProjectsResult,
+  SlashCommandListResult,
+  UndoExecuteResult,
+  UndoListResult,
+  UndoPreviewResult
 } from '@agy-tg/shared';
 
 interface AntigravityExtensionExports {
@@ -14,7 +21,7 @@ interface AntigravityExtensionExports {
   csrfToken?: string | (() => string | Promise<string>);
 }
 
-interface OptionalCdpInjector {
+interface OptionalCdpPromptInput {
   name: string;
   isAvailable: (port: number) => Promise<boolean>;
   injectText: (
@@ -24,7 +31,7 @@ interface OptionalCdpInjector {
   ) => Promise<{ ok: boolean; detail?: string }>;
 }
 
-interface OptionalCdpInteraction {
+interface OptionalCdpApprovalUi {
   name: string;
   inspectInteraction: (
     port: number,
@@ -40,14 +47,65 @@ interface OptionalCdpInteraction {
   inspectPendingReview?: (port: number, workspaceHint?: string) => Promise<boolean>;
 }
 
+interface OptionalCdpModelSelector {
+  name: string;
+  listModels: (port: number, workspaceHint?: string) => Promise<ModelListResult>;
+  selectModel: (
+    port: number,
+    modelIndex: number,
+    subOptionLabel: string | undefined,
+    workspaceHint?: string
+  ) => Promise<ModelSelectResult>;
+}
+
+interface OptionalCdpSlashCommands {
+  name: string;
+  listSlashCommands: (port: number, workspaceHint?: string) => Promise<SlashCommandListResult>;
+  injectSlashCommand: (
+    port: number,
+    commandName: string,
+    promptText: string,
+    options?: { workspaceHint?: string; pressSend?: boolean }
+  ) => Promise<{ ok: boolean; chipSelected?: boolean; detail?: string }>;
+}
+
+interface OptionalCdpSidebarProjects {
+  name: string;
+  listSidebarProjects: (port: number, workspaceHint?: string) => Promise<SidebarProjectsResult>;
+}
+
+interface OptionalCdpConversationUndo {
+  name: string;
+  listUndoCheckpoints: (port: number, workspaceHint?: string, limit?: number) => Promise<UndoListResult>;
+  previewUndoCheckpoint: (
+    port: number,
+    checkpointIndex: number,
+    expectedPromptPreview: string,
+    workspaceHint?: string
+  ) => Promise<UndoPreviewResult>;
+  executeUndoCheckpoint: (
+    port: number,
+    checkpointIndex: number,
+    expectedPromptPreview: string,
+    revertFiles: boolean,
+    workspaceHint?: string
+  ) => Promise<UndoExecuteResult>;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export class IdeBridge {
-  private sendQueue: Promise<unknown> = Promise.resolve();
-  private cachedCdpAdapter: OptionalCdpInjector | null | undefined = undefined;
-  private cachedInteractionAdapter: OptionalCdpInteraction | null | undefined = undefined;
+  private uiQueue: Promise<unknown> = Promise.resolve();
+  private uiBusyCount = 0;
+  private lastOpenedConversationId: string | null = null;
+  private cachedPromptInputAdapter: OptionalCdpPromptInput | null | undefined = undefined;
+  private cachedApprovalUiAdapter: OptionalCdpApprovalUi | null | undefined = undefined;
+  private cachedModelSelectorAdapter: OptionalCdpModelSelector | null | undefined = undefined;
+  private cachedSlashCommandsAdapter: OptionalCdpSlashCommands | null | undefined = undefined;
+  private cachedSidebarProjectsAdapter: OptionalCdpSidebarProjects | null | undefined = undefined;
+  private cachedConversationUndoAdapter: OptionalCdpConversationUndo | null | undefined = undefined;
 
   constructor(
     private readonly options: {
@@ -56,68 +114,124 @@ export class IdeBridge {
     }
   ) {}
 
+  /**
+   * Serializes all IDE chat-UI mutating/switching operations so concurrent Telegram Topics
+   * never fight over the active conversation tab or read half-switched DOM state.
+   */
+  private enqueueUiTask<T>(fn: () => Promise<T>): Promise<T> {
+    this.uiBusyCount++;
+    const task = this.uiQueue.then(async () => {
+      try {
+        return await fn();
+      } finally {
+        this.uiBusyCount = Math.max(0, this.uiBusyCount - 1);
+      }
+    });
+    this.uiQueue = task.catch(() => undefined);
+    return task;
+  }
+
+  private async switchToConversation(conversationId: string, settleMs = 450): Promise<void> {
+    const alreadyFocused = this.lastOpenedConversationId === conversationId;
+    await vscode.commands.executeCommand('antigravity.openConversation', conversationId);
+    this.lastOpenedConversationId = conversationId;
+    await sleep(alreadyFocused ? Math.min(settleMs, 250) : settleMs);
+  }
+
   getWorkspacePaths(): string[] {
     return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
   }
 
-  /**
-   * Dynamically loads optional `dist/cdp-injector.js` at runtime.
-   * Removing the CDP source/bundle file produces zero compile or runtime errors.
-   */
-  private getOptionalCdpAdapter(): OptionalCdpInjector | null {
-    if (this.cachedCdpAdapter !== undefined) {
-      return this.cachedCdpAdapter;
-    }
-    const candidate = path.join(this.options.extensionPath, 'dist', 'cdp-injector.js');
+  private loadOptionalAdapter<T>(fileName: string, validate: (mod: Record<string, unknown>) => boolean): T | null {
+    const candidate = path.join(this.options.extensionPath, 'dist', fileName);
     if (!fs.existsSync(candidate)) {
-      this.cachedCdpAdapter = null;
       return null;
     }
     try {
-      // Dynamic path keeps esbuild from statically requiring this optional module
+      // Dynamic path keeps esbuild from statically requiring optional CDP adapters
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const mod = require(candidate) as Partial<OptionalCdpInjector>;
-      if (typeof mod.isAvailable === 'function' && typeof mod.injectText === 'function') {
-        this.cachedCdpAdapter = mod as OptionalCdpInjector;
-        return this.cachedCdpAdapter;
+      const mod = require(candidate) as Record<string, unknown>;
+      if (mod && validate(mod)) {
+        return mod as unknown as T;
       }
     } catch {
       // Gracefully ignore missing/corrupted optional adapter
     }
-    this.cachedCdpAdapter = null;
     return null;
   }
 
-  /**
-   * Dynamically loads optional `dist/cdp-interaction.js` at runtime.
-   * Removing the file or disabling CDP produces zero compile or runtime errors.
-   */
-  private getOptionalInteractionAdapter(): OptionalCdpInteraction | null {
-    if (this.cachedInteractionAdapter !== undefined) {
-      return this.cachedInteractionAdapter;
+  /** Optional `dist/cdp-prompt-input.js`: remote text insertion & send. */
+  private getOptionalPromptInputAdapter(): OptionalCdpPromptInput | null {
+    if (this.cachedPromptInputAdapter === undefined) {
+      this.cachedPromptInputAdapter = this.loadOptionalAdapter<OptionalCdpPromptInput>(
+        'cdp-prompt-input.js',
+        (m) => typeof m.isAvailable === 'function' && typeof m.injectText === 'function'
+      );
     }
-    const candidate = path.join(this.options.extensionPath, 'dist', 'cdp-interaction.js');
-    if (!fs.existsSync(candidate)) {
-      this.cachedInteractionAdapter = null;
-      return null;
+    return this.cachedPromptInputAdapter;
+  }
+
+  /** Optional `dist/cdp-approval-ui.js`: permission/question cards & Accept/Reject review bar sync. */
+  private getOptionalApprovalUiAdapter(): OptionalCdpApprovalUi | null {
+    if (this.cachedApprovalUiAdapter === undefined) {
+      this.cachedApprovalUiAdapter = this.loadOptionalAdapter<OptionalCdpApprovalUi>(
+        'cdp-approval-ui.js',
+        (m) => typeof m.inspectInteraction === 'function' && typeof m.respondInteraction === 'function'
+      );
     }
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const mod = require(candidate) as Partial<OptionalCdpInteraction>;
-      if (typeof mod.inspectInteraction === 'function' && typeof mod.respondInteraction === 'function') {
-        this.cachedInteractionAdapter = mod as OptionalCdpInteraction;
-        return this.cachedInteractionAdapter;
-      }
-    } catch {
-      // Gracefully ignore missing/corrupted optional adapter
+    return this.cachedApprovalUiAdapter;
+  }
+
+  /** Optional `dist/cdp-model-selector.js`: dynamic model & thinking effort switcher. */
+  private getOptionalModelSelectorAdapter(): OptionalCdpModelSelector | null {
+    if (this.cachedModelSelectorAdapter === undefined) {
+      this.cachedModelSelectorAdapter = this.loadOptionalAdapter<OptionalCdpModelSelector>(
+        'cdp-model-selector.js',
+        (m) => typeof m.listModels === 'function' && typeof m.selectModel === 'function'
+      );
     }
-    this.cachedInteractionAdapter = null;
-    return null;
+    return this.cachedModelSelectorAdapter;
+  }
+
+  /** Optional `dist/cdp-slash-commands.js`: dynamic native `/` command list & chip injection. */
+  private getOptionalSlashCommandsAdapter(): OptionalCdpSlashCommands | null {
+    if (this.cachedSlashCommandsAdapter === undefined) {
+      this.cachedSlashCommandsAdapter = this.loadOptionalAdapter<OptionalCdpSlashCommands>(
+        'cdp-slash-commands.js',
+        (m) => typeof m.listSlashCommands === 'function' && typeof m.injectSlashCommand === 'function'
+      );
+    }
+    return this.cachedSlashCommandsAdapter;
+  }
+
+  /** Optional `dist/cdp-sidebar-projects.js`: authoritative conversation -> project name mapping from sidebar DOM. */
+  private getOptionalSidebarProjectsAdapter(): OptionalCdpSidebarProjects | null {
+    if (this.cachedSidebarProjectsAdapter === undefined) {
+      this.cachedSidebarProjectsAdapter = this.loadOptionalAdapter<OptionalCdpSidebarProjects>(
+        'cdp-sidebar-projects.js',
+        (m) => typeof m.listSidebarProjects === 'function'
+      );
+    }
+    return this.cachedSidebarProjectsAdapter;
+  }
+
+  /** Optional `dist/cdp-conversation-undo.js`: native "Undo to this point" checkpoint preview & revert. */
+  private getOptionalConversationUndoAdapter(): OptionalCdpConversationUndo | null {
+    if (this.cachedConversationUndoAdapter === undefined) {
+      this.cachedConversationUndoAdapter = this.loadOptionalAdapter<OptionalCdpConversationUndo>(
+        'cdp-conversation-undo.js',
+        (m) =>
+          typeof m.listUndoCheckpoints === 'function' &&
+          typeof m.previewUndoCheckpoint === 'function' &&
+          typeof m.executeUndoCheckpoint === 'function'
+      );
+    }
+    return this.cachedConversationUndoAdapter;
   }
 
   async checkCdpStatus(): Promise<{ loaded: boolean; port: number; reachable: boolean }> {
     const port = this.options.getCdpPort();
-    const adapter = this.getOptionalCdpAdapter();
+    const adapter = this.getOptionalPromptInputAdapter();
     if (!adapter || port <= 0) {
       return { loaded: Boolean(adapter), port, reachable: false };
     }
@@ -196,7 +310,7 @@ export class IdeBridge {
     conversationId: string,
     prompt: string
   ): Promise<{ sent: boolean; verified: boolean; conversationId: string; method: string; detail?: string }> {
-    const task = this.sendQueue.then(async () => {
+    return this.enqueueUiTask(async () => {
       let beforeUpdateTime: string | undefined;
       try {
         const before = await this.callConversationService<ConversationRecord>('GetConversation', {
@@ -208,12 +322,11 @@ export class IdeBridge {
       }
 
       // Step 1: Switch to target conversation (always clean & exact)
-      await vscode.commands.executeCommand('antigravity.openConversation', conversationId);
-      await sleep(850);
+      await this.switchToConversation(conversationId, 850);
 
-      // Path A (Optional CDP Injector): bypasses cold-start userActivation, clipboard, and focus issues
+      // Path A (Optional CDP Prompt Input): bypasses cold-start userActivation, clipboard, and focus issues
       const cdpPort = this.options.getCdpPort();
-      const cdp = cdpPort > 0 ? this.getOptionalCdpAdapter() : null;
+      const cdp = cdpPort > 0 ? this.getOptionalPromptInputAdapter() : null;
       let cdpNote = '';
       if (cdp && (await cdp.isAvailable(cdpPort))) {
         const workspaceHint = this.getWorkspacePaths()[0]
@@ -313,9 +426,66 @@ export class IdeBridge {
         detail: `${cdpNote}runState=${check.runState}, ideFocused=${vscode.window.state.focused}`
       };
     });
+  }
 
-    this.sendQueue = task.catch(() => undefined);
-    return task;
+  sendSlashCommandToConversation(
+    conversationId: string,
+    commandName: string,
+    promptText: string
+  ): Promise<{ sent: boolean; verified: boolean; conversationId: string; method: string; detail?: string }> {
+    return this.enqueueUiTask(async () => {
+      const cdpPort = this.options.getCdpPort();
+      const slashAdapter = cdpPort > 0 ? this.getOptionalSlashCommandsAdapter() : null;
+      if (!slashAdapter) {
+        throw new Error('原生 / 指令需要啟用 CDP 模式（請於步驟 3 開啟 CDP）');
+      }
+
+      let beforeUpdateTime: string | undefined;
+      try {
+        const before = await this.callConversationService<ConversationRecord>('GetConversation', {
+          conversationId
+        });
+        beforeUpdateTime = before.state?.updateTime;
+      } catch {
+        // Ignore
+      }
+
+      await this.switchToConversation(conversationId, 750);
+
+      const workspaceHint = this.getWorkspacePaths()[0]
+        ? path.basename(this.getWorkspacePaths()[0])
+        : undefined;
+
+      const injected = await slashAdapter.injectSlashCommand(cdpPort, commandName, promptText, {
+        workspaceHint,
+        pressSend: true
+      });
+      if (!injected.ok) {
+        throw new Error(injected.detail || '無法注入原生斜線指令');
+      }
+
+      const check1 = await this.waitForTurnStarted(conversationId, beforeUpdateTime, 1400);
+      if (check1.started) {
+        return {
+          sent: true,
+          verified: true,
+          conversationId,
+          method: 'cdp_slash_send',
+          detail: injected.detail
+        };
+      }
+
+      // Fallback triggerSend in case send-button did not fire
+      await vscode.commands.executeCommand('antigravity.triggerSend');
+      const check2 = await this.waitForTurnStarted(conversationId, beforeUpdateTime, 1500);
+      return {
+        sent: true,
+        verified: check2.started || commandName.toLowerCase() === 'btw',
+        conversationId,
+        method: 'cdp_slash_triggerSend',
+        detail: `${injected.detail || ''}, runState=${check2.runState}`
+      };
+    });
   }
 
   async handleRpc(method: IdeRpcMethod, params: Record<string, unknown> = {}): Promise<unknown> {
@@ -323,8 +493,10 @@ export class IdeBridge {
       case 'ide:openConversation': {
         const conversationId = String(params.conversationId || '');
         if (!conversationId) throw new Error('conversationId is required');
-        await vscode.commands.executeCommand('antigravity.openConversation', conversationId);
-        return { opened: true, conversationId };
+        return this.enqueueUiTask(async () => {
+          await this.switchToConversation(conversationId, 350);
+          return { opened: true, conversationId };
+        });
       }
       case 'ide:openWorkspace': {
         const workspacePath = String(params.workspacePath || '');
@@ -341,19 +513,32 @@ export class IdeBridge {
         return this.sendToConversation(conversationId, prompt);
       }
       case 'ide:interruptAgent': {
-        if (typeof params.conversationId === 'string' && params.conversationId) {
-          await vscode.commands.executeCommand('antigravity.openConversation', params.conversationId);
-          await sleep(250);
-        }
-        await vscode.commands.executeCommand('antigravity.dynamic.interruptAgent');
-        return { interrupted: true };
+        return this.enqueueUiTask(async () => {
+          if (typeof params.conversationId === 'string' && params.conversationId) {
+            await this.switchToConversation(params.conversationId, 250);
+          }
+          await vscode.commands.executeCommand('antigravity.dynamic.interruptAgent');
+          return { interrupted: true };
+        });
       }
-      case 'ide:acceptAllChanges':
-        await vscode.commands.executeCommand('antigravity.acceptAllChanges');
-        return { accepted: true };
-      case 'ide:rejectAllChanges':
-        await vscode.commands.executeCommand('antigravity.rejectAllChanges');
-        return { rejected: true };
+      case 'ide:acceptAllChanges': {
+        return this.enqueueUiTask(async () => {
+          if (typeof params.conversationId === 'string' && params.conversationId) {
+            await this.switchToConversation(params.conversationId, 400);
+          }
+          await vscode.commands.executeCommand('antigravity.acceptAllChanges');
+          return { accepted: true };
+        });
+      }
+      case 'ide:rejectAllChanges': {
+        return this.enqueueUiTask(async () => {
+          if (typeof params.conversationId === 'string' && params.conversationId) {
+            await this.switchToConversation(params.conversationId, 400);
+          }
+          await vscode.commands.executeCommand('antigravity.rejectAllChanges');
+          return { rejected: true };
+        });
+      }
       case 'ide:addFileToChat': {
         const filePath = String(params.filePath || '');
         if (!filePath) throw new Error('filePath is required');
@@ -384,6 +569,9 @@ export class IdeBridge {
         const conversationId = String(params.conversationId || '');
         if (!conversationId) throw new Error('conversationId is required');
         await this.callConversationService('DeleteConversation', { conversationId });
+        if (this.lastOpenedConversationId === conversationId) {
+          this.lastOpenedConversationId = null;
+        }
         return { deleted: true, conversationId };
       }
       case 'ide:archiveConversation': {
@@ -393,14 +581,23 @@ export class IdeBridge {
           conversationId,
           annotations: { archived: true }
         });
+        if (this.lastOpenedConversationId === conversationId) {
+          this.lastOpenedConversationId = null;
+        }
         return { archived: true, conversationId };
       }
       case 'ide:inspectInteraction': {
         const conversationId = String(params.conversationId || '');
         const cdpPort = this.options.getCdpPort();
-        const adapter = cdpPort > 0 ? this.getOptionalInteractionAdapter() : null;
+        const adapter = cdpPort > 0 ? this.getOptionalApprovalUiAdapter() : null;
         if (!adapter || !conversationId) {
           return { available: false, card: null };
+        }
+        if (this.uiBusyCount > 0) {
+          return { available: true, card: null, skippedBusy: true };
+        }
+        if (this.lastOpenedConversationId && this.lastOpenedConversationId !== conversationId) {
+          return { available: true, card: null, skippedMismatch: true };
         }
         const workspaceHint = this.getWorkspacePaths()[0]
           ? path.basename(this.getWorkspacePaths()[0])
@@ -412,26 +609,174 @@ export class IdeBridge {
         const conversationId = String(params.conversationId || '');
         const action = params.action as InteractionResponseAction | undefined;
         const cdpPort = this.options.getCdpPort();
-        const adapter = cdpPort > 0 ? this.getOptionalInteractionAdapter() : null;
+        const adapter = cdpPort > 0 ? this.getOptionalApprovalUiAdapter() : null;
         if (!adapter || !conversationId || !action) {
           return { ok: false, detail: 'CDP 互動模組未啟用或參數不完整' };
         }
-        const workspaceHint = this.getWorkspacePaths()[0]
-          ? path.basename(this.getWorkspacePaths()[0])
-          : undefined;
-        return adapter.respondInteraction(cdpPort, conversationId, action, workspaceHint);
+        return this.enqueueUiTask(async () => {
+          await this.switchToConversation(conversationId, 450);
+          const workspaceHint = this.getWorkspacePaths()[0]
+            ? path.basename(this.getWorkspacePaths()[0])
+            : undefined;
+          return adapter.respondInteraction(cdpPort, conversationId, action, workspaceHint);
+        });
       }
       case 'ide:inspectPendingReview': {
+        const conversationId = typeof params.conversationId === 'string' ? params.conversationId : '';
         const cdpPort = this.options.getCdpPort();
-        const adapter = cdpPort > 0 ? this.getOptionalInteractionAdapter() : null;
+        const adapter = cdpPort > 0 ? this.getOptionalApprovalUiAdapter() : null;
         if (!adapter || typeof adapter.inspectPendingReview !== 'function') {
           return { available: false, hasPending: false };
+        }
+        if (this.uiBusyCount > 0) {
+          return { available: true, hasPending: false, skippedBusy: true };
+        }
+        if (conversationId && this.lastOpenedConversationId && this.lastOpenedConversationId !== conversationId) {
+          return { available: true, hasPending: false, skippedMismatch: true };
         }
         const workspaceHint = this.getWorkspacePaths()[0]
           ? path.basename(this.getWorkspacePaths()[0])
           : undefined;
         const hasPending = await adapter.inspectPendingReview(cdpPort, workspaceHint);
         return { available: true, hasPending };
+      }
+      case 'ide:listModels': {
+        const cdpPort = this.options.getCdpPort();
+        const modelAdapter = cdpPort > 0 ? this.getOptionalModelSelectorAdapter() : null;
+        if (!modelAdapter) {
+          return { available: false, currentModel: '', models: [], error: '模型切換需要啟用 CDP 模式' };
+        }
+        return this.enqueueUiTask(async () => {
+          if (typeof params.conversationId === 'string' && params.conversationId) {
+            await this.switchToConversation(params.conversationId, 450);
+          }
+          const workspaceHint = this.getWorkspacePaths()[0]
+            ? path.basename(this.getWorkspacePaths()[0])
+            : undefined;
+          return modelAdapter.listModels(cdpPort, workspaceHint);
+        });
+      }
+      case 'ide:selectModel': {
+        const cdpPort = this.options.getCdpPort();
+        const modelAdapter = cdpPort > 0 ? this.getOptionalModelSelectorAdapter() : null;
+        if (!modelAdapter) {
+          return { ok: false, detail: '模型切換需要啟用 CDP 模式' };
+        }
+        return this.enqueueUiTask(async () => {
+          if (typeof params.conversationId === 'string' && params.conversationId) {
+            await this.switchToConversation(params.conversationId, 450);
+          }
+          const modelIndex = Number(params.modelIndex);
+          const subOptionLabel = typeof params.subOptionLabel === 'string' ? params.subOptionLabel : undefined;
+          const workspaceHint = this.getWorkspacePaths()[0]
+            ? path.basename(this.getWorkspacePaths()[0])
+            : undefined;
+          return modelAdapter.selectModel(cdpPort, modelIndex, subOptionLabel, workspaceHint);
+        });
+      }
+      case 'ide:listSlashCommands': {
+        const cdpPort = this.options.getCdpPort();
+        const slashAdapter = cdpPort > 0 ? this.getOptionalSlashCommandsAdapter() : null;
+        if (!slashAdapter) {
+          return { available: false, commands: [], error: '原生 / 指令列表需要啟用 CDP 模式' };
+        }
+        return this.enqueueUiTask(async () => {
+          if (typeof params.conversationId === 'string' && params.conversationId) {
+            await this.switchToConversation(params.conversationId, 450);
+          }
+          const workspaceHint = this.getWorkspacePaths()[0]
+            ? path.basename(this.getWorkspacePaths()[0])
+            : undefined;
+          return slashAdapter.listSlashCommands(cdpPort, workspaceHint);
+        });
+      }
+      case 'ide:sendSlashCommand': {
+        const conversationId = String(params.conversationId || '');
+        const commandName = String(params.commandName || '');
+        const prompt = String(params.prompt || '');
+        if (!conversationId || !commandName) {
+          throw new Error('conversationId and commandName are required');
+        }
+        return this.sendSlashCommandToConversation(conversationId, commandName, prompt);
+      }
+      case 'ide:listSidebarProjects': {
+        const cdpPort = this.options.getCdpPort();
+        const sidebarAdapter = cdpPort > 0 ? this.getOptionalSidebarProjectsAdapter() : null;
+        if (!sidebarAdapter) {
+          return { available: false, items: [] };
+        }
+        return this.enqueueUiTask(async () => {
+          const workspaceHint = this.getWorkspacePaths()[0]
+            ? path.basename(this.getWorkspacePaths()[0])
+            : undefined;
+          return sidebarAdapter.listSidebarProjects(cdpPort, workspaceHint);
+        });
+      }
+      case 'ide:listUndoCheckpoints': {
+        const cdpPort = this.options.getCdpPort();
+        const undoAdapter = cdpPort > 0 ? this.getOptionalConversationUndoAdapter() : null;
+        if (!undoAdapter) {
+          return { available: false, items: [], error: '跨輪還原 (/undo) 需要啟用 CDP 模式' };
+        }
+        return this.enqueueUiTask(async () => {
+          if (typeof params.conversationId === 'string' && params.conversationId) {
+            await this.switchToConversation(params.conversationId, 550);
+          }
+          const workspaceHint = this.getWorkspacePaths()[0]
+            ? path.basename(this.getWorkspacePaths()[0])
+            : undefined;
+          const limit = typeof params.limit === 'number' ? params.limit : 6;
+          return undoAdapter.listUndoCheckpoints(cdpPort, workspaceHint, limit);
+        });
+      }
+      case 'ide:previewUndoCheckpoint': {
+        const cdpPort = this.options.getCdpPort();
+        const undoAdapter = cdpPort > 0 ? this.getOptionalConversationUndoAdapter() : null;
+        if (!undoAdapter) {
+          return {
+            ok: false,
+            hasFileChanges: false,
+            affectedFiles: [],
+            summaryText: '',
+            error: '跨輪還原 (/undo) 需要啟用 CDP 模式'
+          };
+        }
+        return this.enqueueUiTask(async () => {
+          if (typeof params.conversationId === 'string' && params.conversationId) {
+            await this.switchToConversation(params.conversationId, 550);
+          }
+          const workspaceHint = this.getWorkspacePaths()[0]
+            ? path.basename(this.getWorkspacePaths()[0])
+            : undefined;
+          const checkpointIndex = Number(params.checkpointIndex);
+          const expectedPromptPreview = String(params.expectedPromptPreview || '');
+          return undoAdapter.previewUndoCheckpoint(cdpPort, checkpointIndex, expectedPromptPreview, workspaceHint);
+        });
+      }
+      case 'ide:executeUndoCheckpoint': {
+        const cdpPort = this.options.getCdpPort();
+        const undoAdapter = cdpPort > 0 ? this.getOptionalConversationUndoAdapter() : null;
+        if (!undoAdapter) {
+          return { ok: false, detail: '跨輪還原 (/undo) 需要啟用 CDP 模式' };
+        }
+        return this.enqueueUiTask(async () => {
+          if (typeof params.conversationId === 'string' && params.conversationId) {
+            await this.switchToConversation(params.conversationId, 550);
+          }
+          const workspaceHint = this.getWorkspacePaths()[0]
+            ? path.basename(this.getWorkspacePaths()[0])
+            : undefined;
+          const checkpointIndex = Number(params.checkpointIndex);
+          const expectedPromptPreview = String(params.expectedPromptPreview || '');
+          const revertFiles = Boolean(params.revertFiles);
+          return undoAdapter.executeUndoCheckpoint(
+            cdpPort,
+            checkpointIndex,
+            expectedPromptPreview,
+            revertFiles,
+            workspaceHint
+          );
+        });
       }
       default:
         throw new Error(`Unsupported IDE RPC method: ${String(method)}`);
