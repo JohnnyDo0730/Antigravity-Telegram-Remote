@@ -30,6 +30,26 @@ export async function readExtensionConfig(context: vscode.ExtensionContext): Pro
   };
 }
 
+export async function showTelegramGroupSetupGuide(botUsername?: string): Promise<void> {
+  const botRef = botUsername ? `@${botUsername}` : '你的 Bot';
+  await vscode.window.showInformationMessage(
+    'Telegram 群組與 Bot 前置設定指引（4 步驟）',
+    {
+      modal: true,
+      detail:
+        `1. 在 @BotFather 關閉 Group Privacy：\n` +
+        `   傳送 /setprivacy → 選擇 ${botRef} → 選 Disable（否則 Bot 收不到你在對話 Topic 傳的一般文字）\n\n` +
+        `2. 建立私人 Telegram 群組並開啟「Topics（主題模式）」：\n` +
+        `   群組設定 → 開啟 Topics（建議同時將群組設為靜音，需要提醒時再用 /notify 穿透靜音）\n\n` +
+        `3. 將 ${botRef} 加入群組並設為管理員（Admin）：\n` +
+        `   至少開啟「管理主題（Manage Topics）」權限，讓 Bot 能自動建立、更名與刪除對話 Topic\n\n` +
+        `4. 進入你想作為「#控制大廳」的主題（如 General 或自建主題）：\n` +
+        `   輸入 /bind_lobby 取得 6 位驗證碼，再回到 IDE 點選「步驟 2：綁定控制大廳」輸入驗證碼即可！`
+    },
+    '知道了'
+  );
+}
+
 /**
  * Step 1: Only enter Bot Token -> Bot immediately comes online with /whoami & /bind_lobby
  */
@@ -43,7 +63,7 @@ export async function runStep1BotToken(
     title: '步驟 1/3：設定 Telegram Bot Token',
     prompt: existingToken
       ? '輸入新的 Bot Token（留空按 Enter 保留目前 Token）'
-      : '輸入從 @BotFather 取得的 Bot Token（完成後即可於群組使用 /whoami 與 /bind_lobby）',
+      : '輸入從 @BotFather 取得的 Bot Token（完成後請確認已關閉 /setprivacy 並於群組開啟 Topics）',
     password: true,
     ignoreFocusOut: true
   });
@@ -66,9 +86,14 @@ export async function runStep1BotToken(
   );
 
   if (testRes.ok) {
-    vscode.window.showInformationMessage(
-      `✅ Bot @${testRes.botUsername} 已上線！請到你的 Telegram Supergroup #控制大廳 輸入 /bind_lobby（或 /whoami），再回來點「步驟 2：綁定控制大廳」。`
+    const picked = await vscode.window.showInformationMessage(
+      `✅ Bot @${testRes.botUsername} 已上線！請確認群組已開啟 Topics、已將 Bot 設為管理員（Manage Topics）且於 @BotFather 關閉 /setprivacy，接著在大廳輸入 /bind_lobby 並回來點「步驟 2」。`,
+      '查看群組前置設定',
+      '知道了'
     );
+    if (picked === '查看群組前置設定') {
+      await showTelegramGroupSetupGuide(testRes.botUsername);
+    }
   } else {
     vscode.window.showErrorMessage(`❌ Bot Token 驗證失敗：${testRes.error || '未知錯誤'}`);
   }
@@ -102,6 +127,11 @@ export async function runStep2BindLobby(
         id: 'code'
       },
       {
+        label: '$(book) 查看 Telegram 群組與 Bot 前置設定指引',
+        description: '開啟 Topics、加 Bot 設管理員 (Manage Topics)、@BotFather 關閉 /setprivacy',
+        id: 'guide'
+      },
+      {
         label: '$(edit) 手動輸入 Chat ID / Username / User ID',
         description: '搭配 Telegram 的 /whoami 查詢結果手動填入',
         id: 'manual'
@@ -113,6 +143,11 @@ export async function runStep2BindLobby(
     }
   );
   if (!mode) return;
+
+  if (mode.id === 'guide') {
+    await showTelegramGroupSetupGuide(status.botUsername);
+    return;
+  }
 
   const cfg = vscode.workspace.getConfiguration('agyTgRemote');
 

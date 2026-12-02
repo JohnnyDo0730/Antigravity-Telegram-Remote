@@ -231,6 +231,7 @@ export class TelegramBotEngine {
     string,
     { workspacePath: string; projectName: string; createdAt: number }
   >();
+  private readonly workspaceWarnCooldownByKey = new Map<string, number>();
   private readonly interactionCardCache = new Map<string, InteractionCardEntry>();
   private readonly activeInteractionByTopic = new Map<number, string>();
   private readonly pendingWriteInByTopic = new Map<number, PendingWriteInState>();
@@ -333,7 +334,18 @@ export class TelegramBotEngine {
           { command: 'bind_lobby', description: '綁定目前主題為 #控制大廳（產生驗證碼）' }
         ];
 
-    await this.bot.api.setMyCommands(commands).catch(() => undefined);
+    const chatIdRaw = this.opts.state.getConfig().telegramChatId.trim();
+    const calls: Array<Promise<unknown>> = [
+      this.bot.api.setMyCommands(commands, { scope: { type: 'default' } }).catch(() => undefined),
+      this.bot.api.setMyCommands(commands, { scope: { type: 'all_group_chats' } }).catch(() => undefined)
+    ];
+    if (chatIdRaw) {
+      const chatId = /^-?\d+$/.test(chatIdRaw) ? Number(chatIdRaw) : chatIdRaw;
+      calls.push(
+        this.bot.api.setMyCommands(commands, { scope: { type: 'chat', chat_id: chatId } }).catch(() => undefined)
+      );
+    }
+    await Promise.all(calls);
   }
 
   private enqueueLifecycle(fn: () => Promise<void>): Promise<void> {
@@ -597,6 +609,23 @@ export class TelegramBotEngine {
         return;
       }
 
+      // Check whether the Bot has Admin + Manage Topics permission in this Supergroup
+      let permWarning = '';
+      try {
+        const meMember = await ctx.api.getChatMember(chat.id, ctx.me.id);
+        if (meMember.status !== 'administrator') {
+          permWarning =
+            `\n\n⚠️ <b>偵測到 Bot 尚未設為群組管理員</b>：\n` +
+            `請在群組設定中將 Bot 設為管理員並開啟「<b>管理主題（Manage Topics）</b>」權限，否則無法自動建立／更名／刪除 Topic。`;
+        } else if (!meMember.can_manage_topics) {
+          permWarning =
+            `\n\n⚠️ <b>偵測到 Bot 缺少「管理主題（Manage Topics）」權限</b>：\n` +
+            `請在群組管理員權限中為 Bot 開啟「<b>管理主題</b>」，否則無法自動建立／更名／刪除 Topic。`;
+        }
+      } catch {
+        // Ignore getChatMember failure
+      }
+
       const code = String(crypto.randomInt(100000, 1000000));
       this.pendingLobbyBind = {
         code,
@@ -614,7 +643,7 @@ export class TelegramBotEngine {
           `• Chat ID: <code>${chat.id}</code>\n` +
           `• 控制大廳 Topic ID: <code>${threadId ?? 'General'}</code>\n` +
           `• User ID: <code>${userId}</code>\n` +
-          `• Username: ${username ? `@${escapeHtml(username)}` : '(未設定)'}\n\n` +
+          `• Username: ${username ? `@${escapeHtml(username)}` : '(未設定)'}${permWarning}\n\n` +
           `請回到 Antigravity IDE 點選右下角 <b>Agy-TGR → 步驟 2：綁定控制大廳</b>，輸入上方 6 位驗證碼即可一鍵完成設定！`,
         { parse_mode: 'HTML', message_thread_id: threadId }
       );
@@ -1022,17 +1051,35 @@ export class TelegramBotEngine {
   private isWorkspaceOpen(workspacePath?: string): boolean {
     if (!workspacePath) return true;
     for (const win of this.opts.registry.listInfo()) {
-      if (win.workspacePaths.some((p) => workspacePath === p || workspacePath.startsWith(p + '/'))) {
+      if (
+        win.workspacePaths.some(
+          (p) => workspacePath === p || workspacePath.startsWith(p + path.sep) || workspacePath.startsWith(p + '/')
+        )
+      ) {
         return true;
       }
     }
     return false;
   }
 
-  private async maybeWarnWorkspaceNotOpen(topic: TopicBinding, workspacePath?: string): Promise<void> {
+  private async maybeWarnWorkspacePathNotOpen(
+    threadId: number | undefined,
+    projectName: string,
+    workspacePath?: string,
+    options?: { skipCooldown?: boolean; note?: string }
+  ): Promise<void> {
     if (!workspacePath || this.isWorkspaceOpen(workspacePath)) return;
 
     const now = Date.now();
+    const cooldownKey = `${threadId ?? 'lobby'}:${workspacePath}`;
+    if (!options?.skipCooldown) {
+      const lastWarn = this.workspaceWarnCooldownByKey.get(cooldownKey) ?? 0;
+      if (now - lastWarn < 2 * 60_000) {
+        return;
+      }
+    }
+    this.workspaceWarnCooldownByKey.set(cooldownKey, now);
+
     for (const [k, v] of this.openWorkspaceCache.entries()) {
       if (now - v.createdAt > 30 * 60_000) this.openWorkspaceCache.delete(k);
     }
@@ -1040,18 +1087,29 @@ export class TelegramBotEngine {
     const key = crypto.randomBytes(4).toString('hex');
     this.openWorkspaceCache.set(key, {
       workspacePath,
-      projectName: topic.projectName,
+      projectName,
       createdAt: now
     });
 
     const kb = new InlineKeyboard().text('📂 在 IDE 新視窗開啟該專案', `openws:${key}`);
+    const noteText =
+      options?.note ||
+      'Agent 仍會在原工作區路徑執行（不會寫錯資料夾），但部分依賴當前視窗的行為（如 Accept/Reject）可能受限。建議先開啟該專案視窗再開始改檔。';
     await this.sendHtml(
-      topic.topicId,
+      threadId,
       `⚠️ <b>目標專案目前未在任何 IDE 視窗開啟</b>\n` +
-        `• 對話所屬工作區：<code>${escapeHtml(workspacePath)}</code>\n` +
-        `<i>Agent 仍會在原工作區路徑執行（不會寫錯資料夾），但部分依賴當前視窗的行為（如 Accept/Reject）可能受限。</i>`,
+        `• 專案工作區：<code>${escapeHtml(workspacePath)}</code>\n` +
+        `<i>${escapeHtml(noteText)}</i>`,
       kb
     );
+  }
+
+  private async maybeWarnWorkspaceNotOpen(
+    topic: TopicBinding,
+    workspacePath?: string,
+    options?: { skipCooldown?: boolean; note?: string }
+  ): Promise<void> {
+    await this.maybeWarnWorkspacePathNotOpen(topic.topicId, topic.projectName, workspacePath, options);
   }
 
   private async handleOpenWorkspaceCallback(ctx: Context, key: string): Promise<void> {
@@ -1063,6 +1121,11 @@ export class TelegramBotEngine {
 
     try {
       await this.opts.registry.callWindowRpc('ide:openWorkspace', { workspacePath: cached.workspacePath });
+      for (const k of Array.from(this.workspaceWarnCooldownByKey.keys())) {
+        if (k.endsWith(`:${cached.workspacePath}`)) {
+          this.workspaceWarnCooldownByKey.delete(k);
+        }
+      }
       await ctx.answerCallbackQuery({ text: `正在新視窗開啟 ${cached.projectName}...` });
       try {
         await ctx.editMessageReplyMarkup({ reply_markup: undefined });
@@ -1494,6 +1557,9 @@ export class TelegramBotEngine {
       });
     }
 
+    // Proactively warn right after linking if the target workspace is not currently open in IDE
+    await this.maybeWarnWorkspaceNotOpen(binding, this.resolveWorkspacePath(binding), { skipCooldown: true });
+
     await this.sendHtml(
       lobbyThreadId,
       `✅ 已建立 Topic：<b>${escapeHtml(topicName)}</b> (ID: <code>${created.message_thread_id}</code>)`
@@ -1619,6 +1685,12 @@ export class TelegramBotEngine {
       threadId,
       `已選擇專案 <b>${escapeHtml(picked.projectName)}</b>。\n請直接在此處輸入<b>新對話的第一句提示詞</b>（5 分鐘內有效）：`
     );
+
+    // Proactively warn before the user even sends the first prompt if this project's IDE window is not open
+    await this.maybeWarnWorkspacePathNotOpen(threadId, picked.projectName, picked.workspacePath, {
+      skipCooldown: true,
+      note: '建議在輸入第一句提示詞前先點上方按鈕開啟該專案視窗，避免第一輪修改檔案時 Accept/Reject 或互動面板受限。'
+    });
   }
 
   private async handleAliasCommand(threadId: number | undefined, userId: number, args: string): Promise<void> {
@@ -1983,7 +2055,7 @@ export class TelegramBotEngine {
       const created = await this.bot!.api.createForumTopic(this.getConfiguredChatId(), topicName);
       const mins = this.opts.state.getConfig().activeTimeoutMinutes;
 
-      this.opts.state.upsertTopic({
+      const createdTopic = this.opts.state.upsertTopic({
         topicId: created.message_thread_id,
         conversationId: conv.id,
         projectId: conv.metadata?.projectId ?? proj.projectId,
@@ -2012,6 +2084,8 @@ export class TelegramBotEngine {
           `• Conversation ID: <code>${conv.id}</code>\n` +
           `• 初始提示詞: <blockquote>${escapeHtml(initialPrompt.slice(0, 400))}</blockquote>`
       );
+
+      await this.maybeWarnWorkspaceNotOpen(createdTopic, this.resolveWorkspacePath(createdTopic));
 
       await this.sendHtml(
         lobbyThreadId,
@@ -2087,9 +2161,9 @@ export class TelegramBotEngine {
       await this.updateTopicTitle(topic);
     }
 
+    const workspacePath = this.resolveWorkspacePath(topic);
     // Best-effort: switch IDE chat pane to the synced conversation so CDP polling aligns immediately
     if (this.opts.registry.getCount() > 0) {
-      const workspacePath = this.resolveWorkspacePath(topic);
       void this.opts.registry
         .callWindowRpc(
           'ide:openConversation',
@@ -2104,6 +2178,7 @@ export class TelegramBotEngine {
         topicId,
         `💬 已進入 <b>ACTIVE</b> 同步模式（${this.opts.state.getConfig().activeTimeoutMinutes} 分鐘），目前此對話尚無內容。`
       );
+      await this.maybeWarnWorkspaceNotOpen(topic, workspacePath, { skipCooldown: true });
       return;
     }
 
@@ -2120,6 +2195,8 @@ export class TelegramBotEngine {
         showTgPrompts: total > 1
       });
     }
+
+    await this.maybeWarnWorkspaceNotOpen(topic, workspacePath, { skipCooldown: true });
   }
 
   private async forwardUserPromptToIde(topic: TopicBinding, prompt: string, customAck?: string): Promise<void> {

@@ -159,7 +159,9 @@
 | **v0.5 生命週期與清理** | `SyncWatcher` 按需喚醒（全 IDLE 停表）與 `daemon.log` 5 MB 自動輪替 | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
 | **v0.5 生命週期與清理** | 一鍵徹底重置並清理本機資料與重新安裝驗證 | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
 | **v0.5 精準專案對照** | `cdp-sidebar-projects.js` 直接讀取側欄原生專案名對應 `projectId` 與工作區路徑 | ✅ | ⏳ | ⏳ | v0.5.2 實測通過 |
-| **v0.5 跨輪還原** | `/undo` 選擇還原點、預覽受影響檔案、60 秒二次確認、清空 IDE 輸入框並回傳完整可複製原文 | 🔄 | ⏳ | ⏳ | v0.5.4 已實作，待複測 |
+| **v0.5 跨輪還原** | `/undo` 選擇還原點、預覽受影響檔案、60 秒二次確認、清空 IDE 輸入框並回傳完整可複製原文 | ✅ | ⏳ | ⏳ | v0.5.5 實測通過 |
+| **v0.5 引導與提醒** | `setMyCommands` 群組 `chat` scope 同步、步驟 1/2 群組前置設定指引與 `/bind_lobby` 管理員權限檢查 | ✅ | ⏳ | ⏳ | v0.5.5 實測通過 |
+| **v0.5 引導與提醒** | `/link_topic`、`/sync`、`/new_topic` 提前提醒目標專案視窗未開啟（含 2 分鐘防重複冷卻） | ✅ | ⏳ | ⏳ | v0.5.5 實測通過 |
 
 ---
 
@@ -208,7 +210,7 @@ npm run package:vsix
 
 - **v0.3.x（已完成・Linux 全數通過）**：CDP 遠端輸入模式（含多視窗 `parentId` + `conversationId` 鎖定）、跨平台非破壞性獨立捷徑（`Antigravity IDE (Agy-TGR)`）、一鍵 CDP 重啟、`/alias` 專案別名、`/link_topic` & `/new_topic` 指令對齊、回合制 `/sync` 與跨 Workspace 視窗提醒。
 - **v0.4.x（已完成・Linux 全數通過）**：透過可抽離的 CDP 模組（`cdp-approval-ui.js`）實作遠端權限審批、互動提問同步、本機 Accept 後自動清按鈕、即時中間進度文字轉發、`/delete_topic` 與 Markdown 表格自動轉換。
-- **v0.5.x（進行中・Linux 驗證至 v0.5.2）**：新增 `cdp-model-selector.js`（`/model` 兩階段切換）、`cdp-slash-commands.js`（`/agent_cmd` 原生指令標籤）、`cdp-sidebar-projects.js`（側欄精準專案對照）、`cdp-conversation-undo.js`（`/undo` 跨輪還原＋預覽受影響檔案）、`/remote_mode`、多對話切換保護與 UI 排程佇列、手動暫停／恢復服務、反安裝前一鍵清理、按需啟動 `SyncWatcher` 與 `daemon.log` 5 MB 自動輪替。
+- **v0.5.x（已完成・Linux 全數通過）**：新增 `cdp-model-selector.js`（`/model` 兩階段切換）、`cdp-slash-commands.js`（`/agent_cmd` 原生指令標籤）、`cdp-sidebar-projects.js`（側欄精準專案對照）、`cdp-conversation-undo.js`（`/undo` 跨輪還原＋預覽受影響檔案＋清空輸入框與回傳完整原文）、`/remote_mode`、多對話切換保護與 UI 排程佇列、手動暫停／恢復服務、反安裝前一鍵清理、按需啟動 `SyncWatcher`、`daemon.log` 5 MB 自動輪替、群組 `chat` scope 指令同步、步驟 1/2 群組設定指引與權限檢查，以及 `/link_topic`・`/sync`・`/new_topic` 提前提醒專案視窗未開啟。
 - **跨平台完整實測**：於 Windows 與 macOS 實測捷徑建立、一鍵 CDP 重啟與完整遠端流程並補齊上方相容性矩陣。
 - **未來改進方向**：
   - **在未聊過天的工作區或新建空白專案資料夾中直接開啟新對話**（整合 `storage.json` 與新視窗建立初始對話）。

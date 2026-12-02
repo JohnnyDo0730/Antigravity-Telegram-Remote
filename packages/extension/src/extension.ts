@@ -17,7 +17,7 @@ let client: DaemonClient | undefined;
 
 export function activate(context: vscode.ExtensionContext): void {
   const pkg = context.extension.packageJSON as { version?: string };
-  const extensionVersion = pkg.version || '0.5.4';
+  const extensionVersion = pkg.version || '0.5.5';
 
   const bridge = new IdeBridge({
     extensionPath: context.extensionPath,

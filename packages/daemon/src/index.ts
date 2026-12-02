@@ -15,7 +15,7 @@ import { WindowRegistry } from './window-registry.js';
 dns.setDefaultResultOrder('ipv4first');
 net.setDefaultAutoSelectFamily(false);
 
-const DAEMON_VERSION = '0.5.4';
+const DAEMON_VERSION = '0.5.5';
 
 async function main(): Promise<void> {
   const paths = resolveDaemonPaths();
