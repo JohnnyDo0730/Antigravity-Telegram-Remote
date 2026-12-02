@@ -1,4 +1,4 @@
-import type { TelegramTestResult } from '@agy-tg/shared';
+import { t, type SupportedLocale, type TelegramTestResult } from '@agy-tg/shared';
 
 interface TgApiResponse<T> {
   ok: boolean;
@@ -6,10 +6,14 @@ interface TgApiResponse<T> {
   description?: string;
 }
 
-export async function testTelegramConfig(botToken: string, chatId?: string): Promise<TelegramTestResult> {
+export async function testTelegramConfig(
+  botToken: string,
+  chatId?: string,
+  locale: SupportedLocale = 'en'
+): Promise<TelegramTestResult> {
   const token = botToken.trim();
   if (!token) {
-    return { ok: false, error: 'Bot Token 尚未設定' };
+    return { ok: false, error: t(locale, 'probe.noToken') };
   }
 
   try {
@@ -42,7 +46,11 @@ export async function testTelegramConfig(botToken: string, chatId?: string): Pro
         return {
           ...result,
           ok: false,
-          error: `Bot Token 有效 (@${result.botUsername})，但無法讀取群組 ${trimmedChatId}: ${chatJson.description || `HTTP ${chatRes.status}`}`
+          error: t(locale, 'probe.chatReadFail', {
+            username: result.botUsername || '',
+            chatId: trimmedChatId,
+            detail: chatJson.description || `HTTP ${chatRes.status}`
+          })
         };
       }
       result.chatTitle = chatJson.result.title;

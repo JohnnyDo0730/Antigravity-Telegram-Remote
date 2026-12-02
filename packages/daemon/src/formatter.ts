@@ -241,14 +241,14 @@ export function markdownToTelegramHtml(markdown: string): string {
   return text.trim();
 }
 
-export function buildMentionHtml(username?: string, userId?: string): string {
+export function buildMentionHtml(username?: string, userId?: string, fallbackLabel = '🔔 提醒'): string {
   const cleanUser = (username || '').trim().replace(/^@/, '');
   if (cleanUser) {
     return `@${escapeHtml(cleanUser)}`;
   }
   const cleanId = (userId || '').trim();
   if (/^\d+$/.test(cleanId)) {
-    return `<a href="tg://user?id=${cleanId}">🔔 提醒</a>`;
+    return `<a href="tg://user?id=${cleanId}">${escapeHtml(fallbackLabel)}</a>`;
   }
   return '🔔';
 }

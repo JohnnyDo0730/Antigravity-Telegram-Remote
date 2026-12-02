@@ -1,8 +1,10 @@
-import type {
-  ModelListResult,
-  ModelMenuItem,
-  ModelSelectResult,
-  ModelSubOption
+import {
+  t,
+  type ModelListResult,
+  type ModelMenuItem,
+  type ModelSelectResult,
+  type ModelSubOption,
+  type SupportedLocale
 } from '@agy-tg/shared';
 import { connectToChatIframe, sleep } from './cdp-client.js';
 
@@ -76,13 +78,17 @@ function cleanModelDisplayName(
 
 export const name = 'cdp_model_selector';
 
-export async function listModels(port: number, workspaceHint?: string): Promise<ModelListResult> {
+export async function listModels(
+  port: number,
+  workspaceHint?: string,
+  locale: SupportedLocale = 'en'
+): Promise<ModelListResult> {
   if (!port || port <= 0) {
-    return { available: false, currentModel: '', models: [], error: 'CDP 未啟用' };
+    return { available: false, currentModel: '', models: [], error: t(locale, 'cdp.disabled') };
   }
   const client = await connectToChatIframe(port, workspaceHint);
   if (!client) {
-    return { available: false, currentModel: '', models: [], error: '找不到 Antigravity 聊天視窗（請確認已用 CDP 啟動）' };
+    return { available: false, currentModel: '', models: [], error: t(locale, 'cdp.noChatWindow') };
   }
 
   try {
@@ -96,7 +102,7 @@ export async function listModels(port: number, workspaceHint?: string): Promise<
       true
     );
     if (!clicked) {
-      return { available: false, currentModel, models: [], error: '找不到模型選擇器按鈕' };
+      return { available: false, currentModel, models: [], error: t(locale, 'cdp.model.noBtn') };
     }
     await sleep(320);
 
@@ -145,18 +151,19 @@ export async function selectModel(
   port: number,
   modelIndex: number,
   subOptionLabel: string | undefined,
-  workspaceHint?: string
+  workspaceHint?: string,
+  locale: SupportedLocale = 'en'
 ): Promise<ModelSelectResult> {
-  if (!port || port <= 0) return { ok: false, detail: 'CDP 未啟用' };
+  if (!port || port <= 0) return { ok: false, detail: t(locale, 'cdp.disabled') };
   const client = await connectToChatIframe(port, workspaceHint);
-  if (!client) return { ok: false, detail: '找不到 Antigravity 聊天視窗' };
+  if (!client) return { ok: false, detail: t(locale, 'cdp.noChatWindow') };
 
   try {
     const clicked = await client.evalValue<boolean>(
       `(() => { const b = document.querySelector('[data-testid="model-selector-trigger"]'); if (!b) return false; b.click(); return true; })()`,
       true
     );
-    if (!clicked) return { ok: false, detail: '找不到模型選擇器按鈕' };
+    if (!clicked) return { ok: false, detail: t(locale, 'cdp.model.noBtn') };
     await sleep(320);
 
     const primaryRows =
@@ -165,7 +172,7 @@ export async function selectModel(
       )) || [];
     const targetRow = primaryRows[modelIndex];
     if (!targetRow) {
-      return { ok: false, detail: '模型索引已過期，請重新輸入 /model' };
+      return { ok: false, detail: t(locale, 'cdp.model.expiredIdx') };
     }
 
     if (subOptionLabel) {
@@ -187,7 +194,7 @@ export async function selectModel(
         true
       );
       if (!subClicked) {
-        return { ok: false, detail: `找不到子選項「${subOptionLabel}」` };
+        return { ok: false, detail: t(locale, 'cdp.model.noSubOpt', { label: subOptionLabel }) };
       }
     } else {
       const domIdx = targetRow.domIndex;
@@ -204,7 +211,7 @@ export async function selectModel(
         true
       );
       if (!primClicked) {
-        return { ok: false, detail: '無法點擊目標模型項目' };
+        return { ok: false, detail: t(locale, 'cdp.model.clickFail') };
       }
     }
 

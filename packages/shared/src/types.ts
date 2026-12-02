@@ -1,3 +1,5 @@
+import type { LocaleSetting, SupportedLocale } from './i18n/index.js';
+
 export type TopicSyncState = 'ACTIVE' | 'IDLE';
 
 export interface DaemonConfig {
@@ -10,6 +12,8 @@ export interface DaemonConfig {
   daemonPort: number;
   idleShutdownMs: number;
   remoteModePrompt: string;
+  language: LocaleSetting;
+  ideLanguage: string;
 }
 
 export const DEFAULT_DAEMON_CONFIG: DaemonConfig = {
@@ -21,7 +25,9 @@ export const DEFAULT_DAEMON_CONFIG: DaemonConfig = {
   pullPageSize: 8,
   daemonPort: 48921,
   idleShutdownMs: 12_000,
-  remoteModePrompt: ''
+  remoteModePrompt: '',
+  language: 'auto',
+  ideLanguage: ''
 };
 
 export interface ProjectMapping {
@@ -85,6 +91,8 @@ export interface DaemonStatusSnapshot {
   connectedWindows: number;
   globalNotifyOnce: boolean;
   servicePaused: boolean;
+  language: LocaleSetting;
+  effectiveLocale: SupportedLocale;
   activeTopics: number;
   totalTopics: number;
   telegramConfigured: boolean;

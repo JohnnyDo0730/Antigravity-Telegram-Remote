@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import glob
 import json
 import os
 import zipfile
@@ -81,6 +82,8 @@ with zipfile.ZipFile(OUT_VSIX, "w", zipfile.ZIP_DEFLATED) as zf:
     zf.writestr("[Content_Types].xml", CONTENT_TYPES)
     zf.writestr("extension.vsixmanifest", VSIX_MANIFEST)
     zf.writestr("extension/package.json", json.dumps(packaged_pkg, indent=2))
+    for nls_path in sorted(glob.glob(os.path.join(EXT_DIR, "package.nls*.json"))):
+        zf.write(nls_path, f"extension/{os.path.basename(nls_path)}")
     for rel, abs_path in required_files:
         zf.write(abs_path, f"extension/{rel}")
     for rel, abs_path in optional_files:

@@ -1,3 +1,4 @@
+import { t } from '@agy-tg/shared';
 import { extractLocalImagePaths } from './formatter.js';
 import type { DaemonLogger } from './logger.js';
 import type { StateManager } from './state.js';
@@ -95,7 +96,7 @@ export class SyncWatcher {
           await this.opts.bot.updateTopicTitle(topic);
           await this.opts.bot.sendHtml(
             topic.topicId,
-            '💤 閒置逾時，已自動切換回 <b>IDLE</b> 靜音模式（傳訊息或 <code>/sync</code> 可重新喚醒）。'
+            t(this.opts.state.getEffectiveLocale(), 'watcher.idleTimeout')
           );
           this.opts.onStateChanged();
           continue;
@@ -146,9 +147,12 @@ export class SyncWatcher {
             if (isActive && finalReplies.length === 0 && toolEvents.length > 0) {
               const latestTool = toolEvents[toolEvents.length - 1];
               const toolText = latestTool.tools
-                .map((t) => (t.detail ? `${t.name}(${t.detail})` : t.name))
+                .map((tool) => (tool.detail ? `${tool.name}(${tool.detail})` : tool.name))
                 .join(', ');
-              await this.opts.bot.upsertProgressMessage(topic.topicId, `⚙️ 執行中：${toolText}`);
+              await this.opts.bot.upsertProgressMessage(
+                topic.topicId,
+                t(this.opts.state.getEffectiveLocale(), 'watcher.toolRunning', { tools: toolText })
+              );
             }
 
             // Deliver final assistant reply!

@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
-import type {
-  UndoCheckpointItem,
-  UndoExecuteResult,
-  UndoListResult,
-  UndoPreviewResult
+import {
+  t,
+  type SupportedLocale,
+  type UndoCheckpointItem,
+  type UndoExecuteResult,
+  type UndoListResult,
+  type UndoPreviewResult
 } from '@agy-tg/shared';
 import { connectToChatIframe, type MiniCdpClient, sleep } from './cdp-client.js';
 
@@ -134,7 +136,8 @@ async function dispatchRealClick(client: MiniCdpClient, x: number, y: number): P
 async function openUndoModalForTarget(
   client: MiniCdpClient,
   checkpointIndex: number,
-  expectedPromptPreview: string
+  expectedPromptPreview: string,
+  locale: SupportedLocale
 ): Promise<{ modal: RawUndoModal | null; error?: string }> {
   const snippetJson = JSON.stringify(expectedPromptPreview.replace(/\s+/g, ' ').trim().slice(0, 48).toLowerCase());
 
@@ -143,11 +146,11 @@ async function openUndoModalForTarget(
     hoverX?: number;
     hoverY?: number;
     resolvedIndex?: number;
-    reason?: string;
+    code?: 'NO_CHECKPOINTS' | 'NOT_FOUND' | 'DISABLED';
   }>(
     `(() => {
       const btns = Array.from(document.querySelectorAll('[data-testid="revert-button"]'));
-      if (btns.length === 0) return { found: false, reason: '此對話目前沒有可還原的 Checkpoint' };
+      if (btns.length === 0) return { found: false, code: 'NO_CHECKPOINTS' };
       const getPreview = (btn) => {
         const actions = btn.closest('[data-testid="user-message-actions"]') || btn.parentElement;
         const step = btn.closest('[data-testid="user-input-step"]') || actions?.parentElement;
@@ -168,11 +171,11 @@ async function openUndoModalForTarget(
           targetIdx = matchedIdx;
           btn = btns[matchedIdx];
         } else if (!btn) {
-          return { found: false, reason: '找不到對應的還原點（對話內容可能已變動），請重新輸入 /undo' };
+          return { found: false, code: 'NOT_FOUND' };
         }
       }
 
-      if (btn.disabled) return { found: false, reason: '此還原點目前不可用（按鈕已停用）' };
+      if (btn.disabled) return { found: false, code: 'DISABLED' };
       const step = btn.closest('[data-testid="user-input-step"]') || btn.parentElement;
       if (step) {
         step.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -189,7 +192,15 @@ async function openUndoModalForTarget(
   );
 
   if (!located?.found || located.resolvedIndex === undefined) {
-    return { modal: null, error: located?.reason || '找不到目標還原點' };
+    const errMsg =
+      located?.code === 'NO_CHECKPOINTS'
+        ? t(locale, 'cdp.undo.noCheckpoints')
+        : located?.code === 'NOT_FOUND'
+          ? t(locale, 'cdp.undo.notFound')
+          : located?.code === 'DISABLED'
+            ? t(locale, 'cdp.undo.btnDisabled')
+            : t(locale, 'cdp.undo.targetMissing');
+    return { modal: null, error: errMsg };
   }
 
   await sleep(200);
@@ -234,7 +245,7 @@ async function openUndoModalForTarget(
     }
   }
 
-  return { modal: null, error: '已點擊 Undo 按鈕，但未偵測到確認彈窗（可能此對話目前不支援還原）' };
+  return { modal: null, error: t(locale, 'cdp.undo.noModal') };
 }
 
 async function dismissUndoModal(client: MiniCdpClient, modal: RawUndoModal): Promise<void> {
@@ -254,14 +265,15 @@ export const name = 'cdp_conversation_undo';
 export async function listUndoCheckpoints(
   port: number,
   workspaceHint?: string,
-  limit = 6
+  limit = 6,
+  locale: SupportedLocale = 'en'
 ): Promise<UndoListResult> {
   if (!port || port <= 0) {
-    return { available: false, items: [], error: 'CDP 未啟用' };
+    return { available: false, items: [], error: t(locale, 'cdp.disabled') };
   }
   const client = await connectToChatIframe(port, workspaceHint);
   if (!client) {
-    return { available: false, items: [], error: '找不到 Antigravity 聊天視窗（請確認已用 CDP 啟動）' };
+    return { available: false, items: [], error: t(locale, 'cdp.noChatWindow') };
   }
 
   try {
@@ -273,7 +285,7 @@ export async function listUndoCheckpoints(
       .reverse()
       .map((row) => ({
         index: row.index,
-        promptPreview: row.promptPreview || '(無文字內容)',
+        promptPreview: row.promptPreview || t(locale, 'cdp.undo.emptyPrompt'),
         timeLabel: row.timeLabel || '',
         fingerprint: makeFingerprint(row)
       }));
@@ -293,26 +305,27 @@ export async function previewUndoCheckpoint(
   port: number,
   checkpointIndex: number,
   expectedPromptPreview: string,
-  workspaceHint?: string
+  workspaceHint?: string,
+  locale: SupportedLocale = 'en'
 ): Promise<UndoPreviewResult> {
   if (!port || port <= 0) {
-    return { ok: false, hasFileChanges: false, affectedFiles: [], summaryText: '', error: 'CDP 未啟用' };
+    return { ok: false, hasFileChanges: false, affectedFiles: [], summaryText: '', error: t(locale, 'cdp.disabled') };
   }
   const client = await connectToChatIframe(port, workspaceHint);
   if (!client) {
-    return { ok: false, hasFileChanges: false, affectedFiles: [], summaryText: '', error: '找不到 Antigravity 聊天視窗' };
+    return { ok: false, hasFileChanges: false, affectedFiles: [], summaryText: '', error: t(locale, 'cdp.noChatWindow') };
   }
 
   let modal: RawUndoModal | null = null;
   try {
-    const opened = await openUndoModalForTarget(client, checkpointIndex, expectedPromptPreview);
+    const opened = await openUndoModalForTarget(client, checkpointIndex, expectedPromptPreview, locale);
     if (!opened.modal) {
       return {
         ok: false,
         hasFileChanges: false,
         affectedFiles: [],
         summaryText: '',
-        error: opened.error || '無法開啟 Undo 預覽彈窗'
+        error: opened.error || t(locale, 'cdp.undo.previewModalFail')
       };
     }
     modal = opened.modal;
@@ -343,22 +356,23 @@ export async function executeUndoCheckpoint(
   checkpointIndex: number,
   expectedPromptPreview: string,
   revertFiles: boolean,
-  workspaceHint?: string
+  workspaceHint?: string,
+  locale: SupportedLocale = 'en'
 ): Promise<UndoExecuteResult> {
   if (!port || port <= 0) {
-    return { ok: false, detail: 'CDP 未啟用' };
+    return { ok: false, detail: t(locale, 'cdp.disabled') };
   }
   const client = await connectToChatIframe(port, workspaceHint);
   if (!client) {
-    return { ok: false, detail: '找不到 Antigravity 聊天視窗' };
+    return { ok: false, detail: t(locale, 'cdp.noChatWindow') };
   }
 
   let modal: RawUndoModal | null = null;
   let confirmed = false;
   try {
-    const opened = await openUndoModalForTarget(client, checkpointIndex, expectedPromptPreview);
+    const opened = await openUndoModalForTarget(client, checkpointIndex, expectedPromptPreview, locale);
     if (!opened.modal) {
-      return { ok: false, detail: opened.error || '無法開啟 Confirm Undo 彈窗' };
+      return { ok: false, detail: opened.error || t(locale, 'cdp.undo.confirmModalFail') };
     }
     modal = opened.modal;
 
@@ -372,14 +386,14 @@ export async function executeUndoCheckpoint(
       if (!afterToggle || afterToggle.checkboxChecked !== revertFiles) {
         return {
           ok: false,
-          detail: '無法安全切換「Revert file changes」勾選狀態，已自動取消以保護檔案'
+          detail: t(locale, 'cdp.undo.checkboxFail')
         };
       }
       modal = afterToggle;
     }
 
     if (typeof modal.confirmCx !== 'number' || typeof modal.confirmCy !== 'number') {
-      return { ok: false, detail: '找不到 Confirm 確認按鈕' };
+      return { ok: false, detail: t(locale, 'cdp.undo.noConfirmBtn') };
     }
 
     await dispatchRealClick(client, modal.confirmCx, modal.confirmCy);
@@ -473,7 +487,7 @@ export async function executeUndoCheckpoint(
       }
     }
 
-    return { ok: false, detail: '已點擊 Confirm，但確認彈窗逾時未關閉' };
+    return { ok: false, detail: t(locale, 'cdp.undo.confirmTimeout') };
   } catch (err) {
     return { ok: false, detail: err instanceof Error ? err.message : String(err) };
   } finally {

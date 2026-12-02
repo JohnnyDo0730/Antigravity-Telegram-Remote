@@ -1,32 +1,42 @@
-import type { SlashCommandItem, SlashCommandListResult } from '@agy-tg/shared';
+import { t, type SlashCommandItem, type SlashCommandListResult, type SupportedLocale } from '@agy-tg/shared';
 import { connectToChatIframe, sleep } from './cdp-client.js';
 
 export const name = 'cdp_slash_commands';
 
-export async function listSlashCommands(port: number, workspaceHint?: string): Promise<SlashCommandListResult> {
+export async function listSlashCommands(
+  port: number,
+  workspaceHint?: string,
+  locale: SupportedLocale = 'en'
+): Promise<SlashCommandListResult> {
   if (!port || port <= 0) {
-    return { available: false, commands: [], error: 'CDP 未啟用' };
+    return { available: false, commands: [], error: t(locale, 'cdp.disabled') };
   }
   const client = await connectToChatIframe(port, workspaceHint);
   if (!client) {
-    return { available: false, commands: [], error: '找不到 Antigravity 聊天視窗（請確認已用 CDP 啟動）' };
+    return { available: false, commands: [], error: t(locale, 'cdp.noChatWindow') };
   }
 
   let insertedSlash = false;
   try {
-    const prep = await client.evalValue<{ ok: boolean; reason?: string }>(
+    const prep = await client.evalValue<{ ok: boolean; code?: 'NO_INPUT' | 'HAS_DRAFT' }>(
       `(() => {
         const el = document.querySelector('[data-lexical-editor="true"][contenteditable="true"]');
-        if (!el) return { ok: false, reason: '找不到聊天輸入框' };
+        if (!el) return { ok: false, code: 'NO_INPUT' };
         const existing = (el.innerText || '').trim();
-        if (existing.length > 0) return { ok: false, reason: '電腦端輸入框目前有未送出的草稿，為免覆蓋暫停讀取' };
+        if (existing.length > 0) return { ok: false, code: 'HAS_DRAFT' };
         el.focus();
         return { ok: true };
       })()`,
       true
     );
     if (!prep?.ok) {
-      return { available: false, commands: [], error: prep?.reason || '無法聚焦輸入框' };
+      const errMsg =
+        prep?.code === 'NO_INPUT'
+          ? t(locale, 'cdp.slash.noInput')
+          : prep?.code === 'HAS_DRAFT'
+            ? t(locale, 'cdp.slash.hasDraft')
+            : t(locale, 'cdp.slash.focusFail');
+      return { available: false, commands: [], error: errMsg };
     }
 
     await client.send('Input.insertText', { text: '/' });
@@ -72,11 +82,12 @@ export async function injectSlashCommand(
   port: number,
   commandName: string,
   promptText: string,
-  options?: { workspaceHint?: string; pressSend?: boolean }
+  options?: { workspaceHint?: string; pressSend?: boolean; locale?: SupportedLocale }
 ): Promise<{ ok: boolean; chipSelected?: boolean; detail?: string }> {
-  if (!port || port <= 0) return { ok: false, detail: 'CDP 未啟用' };
+  const locale = options?.locale ?? 'en';
+  if (!port || port <= 0) return { ok: false, detail: t(locale, 'cdp.disabled') };
   const client = await connectToChatIframe(port, options?.workspaceHint);
-  if (!client) return { ok: false, detail: '找不到 Antigravity 聊天視窗' };
+  if (!client) return { ok: false, detail: t(locale, 'cdp.noChatWindow') };
 
   try {
     const focused = await client.evalValue<boolean>(
@@ -96,7 +107,7 @@ export async function injectSlashCommand(
       })()`,
       true
     );
-    if (!focused) return { ok: false, detail: '找不到聊天輸入框' };
+    if (!focused) return { ok: false, detail: t(locale, 'cdp.slash.noInput') };
 
     const cleanCmd = commandName.replace(/^\//, '').trim();
     await client.send('Input.insertText', { text: `/${cleanCmd}` });

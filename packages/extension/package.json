@@ -2,7 +2,7 @@
   "name": "antigravity-telegram-remote",
   "displayName": "Antigravity Telegram Remote",
   "description": "Remote control Antigravity IDE conversations via Telegram Supergroup Forum Topics.",
-  "version": "0.5.5",
+  "version": "0.6.1",
   "publisher": "johnnydo",
   "engines": {
     "vscode": "^1.85.0"
@@ -22,100 +22,122 @@
     "commands": [
       {
         "command": "agyTgRemote.toggleNotifyOnce",
-        "title": "Toggle Notify-Once",
+        "title": "%cmd.toggleNotifyOnce.title%",
         "category": "Agy-TGR"
       },
       {
         "command": "agyTgRemote.toggleRemoteService",
-        "title": "Pause / Resume Remote Service",
+        "title": "%cmd.toggleRemoteService.title%",
         "category": "Agy-TGR"
       },
       {
         "command": "agyTgRemote.openMenu",
-        "title": "Open Control Menu",
+        "title": "%cmd.openMenu.title%",
         "category": "Agy-TGR"
       },
       {
         "command": "agyTgRemote.configureSettings",
-        "title": "Configure Telegram Settings",
+        "title": "%cmd.configureSettings.title%",
         "category": "Agy-TGR"
       },
       {
         "command": "agyTgRemote.setupCdp",
-        "title": "Configure CDP Mode & Shortcut (Step 3)",
+        "title": "%cmd.setupCdp.title%",
+        "category": "Agy-TGR"
+      },
+      {
+        "command": "agyTgRemote.selectLanguage",
+        "title": "%cmd.selectLanguage.title%",
         "category": "Agy-TGR"
       },
       {
         "command": "agyTgRemote.testConnection",
-        "title": "Test Telegram Bot Connection",
+        "title": "%cmd.testConnection.title%",
         "category": "Agy-TGR"
       },
       {
         "command": "agyTgRemote.restartDaemon",
-        "title": "Restart Local Daemon",
+        "title": "%cmd.restartDaemon.title%",
         "category": "Agy-TGR"
       },
       {
         "command": "agyTgRemote.openDaemonLog",
-        "title": "Open Daemon Log",
+        "title": "%cmd.openDaemonLog.title%",
         "category": "Agy-TGR"
       },
       {
         "command": "agyTgRemote.resetLocalData",
-        "title": "Reset & Clean Up All Local Data",
+        "title": "%cmd.resetLocalData.title%",
         "category": "Agy-TGR"
       }
     ],
     "configuration": {
-      "title": "Antigravity Telegram Remote",
+      "title": "%cfg.title%",
       "properties": {
+        "agyTgRemote.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "en",
+            "zh-TW",
+            "zh-CN"
+          ],
+          "enumDescriptions": [
+            "%cfg.language.auto%",
+            "%cfg.language.en%",
+            "%cfg.language.zhTW%",
+            "%cfg.language.zhCN%"
+          ],
+          "default": "auto",
+          "description": "%cfg.language.desc%"
+        },
         "agyTgRemote.telegramChatId": {
           "type": "string",
           "default": "",
-          "description": "Telegram Supergroup Chat ID (with Forum Topics enabled, usually starts with -100)."
+          "description": "%cfg.telegramChatId.desc%"
         },
         "agyTgRemote.telegramUsername": {
           "type": "string",
           "default": "",
-          "description": "Your Telegram @username (without @) to mention when Notify-Once is active."
+          "description": "%cfg.telegramUsername.desc%"
         },
         "agyTgRemote.telegramUserId": {
           "type": "string",
           "default": "",
-          "description": "Your numeric Telegram User ID (for authorization whitelist & fallback mention)."
+          "description": "%cfg.telegramUserId.desc%"
         },
         "agyTgRemote.activeTimeoutMinutes": {
           "type": "number",
           "default": 30,
           "minimum": 1,
           "maximum": 1440,
-          "description": "Minutes a Topic stays ACTIVE after /sync or an outbound notification."
+          "description": "%cfg.activeTimeoutMinutes.desc%"
         },
         "agyTgRemote.pullPageSize": {
           "type": "number",
           "default": 8,
           "minimum": 4,
           "maximum": 20,
-          "description": "Number of conversations displayed per page in /link_topic."
+          "description": "%cfg.pullPageSize.desc%"
         },
         "agyTgRemote.daemonPort": {
           "type": "number",
           "default": 48921,
           "minimum": 1024,
           "maximum": 65535,
-          "description": "Localhost port used by the singleton Agy-TGR daemon."
+          "description": "%cfg.daemonPort.desc%"
         },
         "agyTgRemote.cdpPort": {
           "type": "number",
           "default": 9222,
           "minimum": 0,
           "maximum": 65535,
-          "description": "Optional Chrome DevTools Protocol port (set to 0 to disable CDP and always use standard clipboard paste)."
+          "description": "%cfg.cdpPort.desc%"
         },
         "agyTgRemote.remoteModePrompt": {
           "type": "string",
           "default": "",
-          "description": "Optional custom prompt text inserted by /remote_mode in Telegram Topics (leave empty to use the built-in default remote mode notice)."
+          "description": "%cfg.remoteModePrompt.desc%"
         }
       }
     }

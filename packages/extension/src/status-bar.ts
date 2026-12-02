@@ -1,10 +1,10 @@
 import * as vscode from 'vscode';
-import type { DaemonStatusSnapshot } from '@agy-tg/shared';
+import { t, type DaemonStatusSnapshot, type SupportedLocale } from '@agy-tg/shared';
 
 export class StatusBarController implements vscode.Disposable {
   private readonly menuItem: vscode.StatusBarItem;
 
-  constructor() {
+  constructor(private readonly getLocale: () => SupportedLocale) {
     this.menuItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
     this.menuItem.command = 'agyTgRemote.openMenu';
     this.renderDisconnected();
@@ -12,17 +12,18 @@ export class StatusBarController implements vscode.Disposable {
   }
 
   renderStatus(status: DaemonStatusSnapshot, cdpInfo?: { port: number; reachable: boolean }): void {
+    const locale = status.effectiveLocale ?? this.getLocale();
     const activeLabel = status.activeTopics > 0 ? ` (${status.activeTopics} active)` : '';
     let menuText: string;
 
     if (status.servicePaused) {
-      menuText = '$(debug-pause) Agy-TGR (已暫停)';
+      menuText = t(locale, 'ext.sb.paused');
       this.menuItem.backgroundColor = undefined;
     } else if (status.pendingBindAvailable) {
-      menuText = '$(key) Agy-TGR (待確認驗證碼)';
+      menuText = t(locale, 'ext.sb.pendingBind');
       this.menuItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
     } else if (status.botRunning && !status.lobbyBound) {
-      menuText = '$(key) Agy-TGR (待綁定大廳)';
+      menuText = t(locale, 'ext.sb.awaitLobby');
       this.menuItem.backgroundColor = undefined;
     } else if (status.globalNotifyOnce) {
       menuText = `$(bell-dot) Agy-TGR${activeLabel}`;
@@ -34,53 +35,67 @@ export class StatusBarController implements vscode.Disposable {
       menuText = '$(warning) Agy-TGR';
       this.menuItem.backgroundColor = undefined;
     } else {
-      menuText = '$(gear) Agy-TGR (未設定)';
+      menuText = t(locale, 'ext.sb.notConfigured');
       this.menuItem.backgroundColor = undefined;
     }
     this.menuItem.text = menuText;
 
     const botStateLine = status.servicePaused
-      ? '遠端同步服務: ⏸️ 已手動暫停（Bot Polling 與背景監聽已停止，點擊選單即可恢復）'
+      ? t(locale, 'ext.sb.tooltip.botPaused')
       : status.botRunning
         ? status.lobbyBound
-          ? `Telegram Bot: 🟢 Polling (@${status.botUsername || 'connected'}) · 大廳 Topic: ${status.lobbyTopicId ?? 'General'}`
-          : `Telegram Bot: 🟡 已上線 (@${status.botUsername || 'connected'})，僅開放 /whoami 與 /bind_lobby（待完成步驟 2）`
+          ? t(locale, 'ext.sb.tooltip.botPolling', {
+              username: status.botUsername || 'connected',
+              lobby: status.lobbyTopicId ?? t(locale, 'common.general')
+            })
+          : t(locale, 'ext.sb.tooltip.botStep2', { username: status.botUsername || 'connected' })
         : status.botTokenConfigured
-          ? 'Telegram Bot: 🟡 已設定 Token（連線異常或啟動中，請查日誌）'
-          : 'Telegram Bot: ⚪ 尚未設定（點擊進入步驟 1：設定 Bot Token）';
+          ? t(locale, 'ext.sb.tooltip.botTokenErr')
+          : t(locale, 'ext.sb.tooltip.botUnset');
 
     const cdpLine = cdpInfo
       ? cdpInfo.port <= 0
-        ? '遠端輸入模式: 📋 剪貼簿模式（已停用 CDP）'
+        ? t(locale, 'ext.sb.tooltip.cdpDisabled')
         : cdpInfo.reachable
-          ? `遠端輸入模式: ⚡ CDP 已就緒 (127.0.0.1:${cdpInfo.port})`
-          : `遠端輸入模式: ⚪ CDP 未啟動 (127.0.0.1:${cdpInfo.port}) — 點擊選單可一鍵設定`
+          ? t(locale, 'ext.sb.tooltip.cdpReady', { port: cdpInfo.port })
+          : t(locale, 'ext.sb.tooltip.cdpNotStarted', { port: cdpInfo.port })
       : '';
 
     const lines = [
-      `Antigravity-Telegram-Remote (Agy-TGR) v${status.version}`,
-      `Daemon PID: ${status.pid} (127.0.0.1:${status.port}) · 已連線視窗: ${status.connectedWindows}`,
-      `Notify-Once: ${status.globalNotifyOnce ? '🔔 開啟中（下次將 @tag 提醒）' : '🔕 關閉'}`,
-      `Topics: ${status.activeTopics} active / ${status.totalTopics} total`,
+      t(locale, 'ext.sb.tooltip.header', { version: status.version }),
+      t(locale, 'ext.sb.tooltip.daemonLine', {
+        pid: status.pid,
+        port: status.port,
+        windows: status.connectedWindows
+      }),
+      t(locale, 'ext.sb.tooltip.notifyLine', {
+        state: status.globalNotifyOnce
+          ? t(locale, 'ext.sb.tooltip.notifyOn')
+          : t(locale, 'ext.sb.tooltip.notifyOff')
+      }),
+      t(locale, 'ext.sb.tooltip.topicsLine', {
+        active: status.activeTopics,
+        total: status.totalTopics
+      }),
       botStateLine,
       ...(cdpLine ? [cdpLine] : []),
-      '點擊開啟控制選單（含切換 Notify-Once 與設定）'
+      t(locale, 'ext.sb.tooltip.footer')
     ];
     this.menuItem.tooltip = lines.join('\n');
   }
 
   renderDisconnected(reason?: string): void {
+    const locale = this.getLocale();
     this.menuItem.backgroundColor = undefined;
     if (reason === 'cleaned') {
-      this.menuItem.text = '$(circle-slash) Agy-TGR (已清理)';
-      this.menuItem.tooltip =
-        '本機資料與捷徑已徹底清理，現在可直接解除安裝擴展；若需重新啟用，請點此重啟 Daemon 或重新載入視窗。';
+      this.menuItem.text = t(locale, 'ext.sb.cleaned');
+      this.menuItem.tooltip = t(locale, 'ext.sb.tooltip.cleaned');
       return;
     }
     this.menuItem.text = '$(sync~spin) Agy-TGR';
     this.menuItem.tooltip = reason
-      ? `尚未連線本機 Daemon (${reason})，點擊開啟選單或重啟 Daemon`
-      : '正在啟動或連線本機 Daemon...';
+      ? t(locale, 'ext.sb.tooltip.disconnectedReason', { reason })
+      : t(locale, 'ext.sb.tooltip.connecting');
   }
 
   dispose(): void {

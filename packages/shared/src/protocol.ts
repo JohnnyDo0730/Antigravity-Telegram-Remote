@@ -1,4 +1,5 @@
 import type { DaemonConfig, DaemonStatusSnapshot } from './types.js';
+import type { LocaleSetting } from './i18n/index.js';
 
 export type IdeRpcMethod =
   | 'ide:openConversation'
@@ -48,6 +49,12 @@ export interface ToggleServicePausedMessage {
   value?: boolean;
 }
 
+export interface SetLanguageMessage {
+  type: 'state:setLanguage';
+  language: LocaleSetting;
+  ideLanguage?: string;
+}
+
 export interface UpdateConfigMessage {
   type: 'config:update';
   patch: Partial<DaemonConfig>;
@@ -66,6 +73,7 @@ export type ClientToDaemonMessage =
   | WindowHeartbeatMessage
   | ToggleNotifyOnceMessage
   | ToggleServicePausedMessage
+  | SetLanguageMessage
   | UpdateConfigMessage
   | RpcResponseMessage;
 

@@ -15,7 +15,7 @@ import { WindowRegistry } from './window-registry.js';
 dns.setDefaultResultOrder('ipv4first');
 net.setDefaultAutoSelectFamily(false);
 
-const DAEMON_VERSION = '0.5.5';
+const DAEMON_VERSION = '0.6.1';
 
 async function main(): Promise<void> {
   const paths = resolveDaemonPaths();
@@ -83,6 +83,9 @@ async function main(): Promise<void> {
         syncWatcher?.start();
         void botEngine?.startIfConfigured().finally(() => syncWatcher?.syncSchedule());
       }
+    },
+    onLanguageChanged: () => {
+      void botEngine?.syncBotCommandMenu();
     },
     onShutdownRequested: () => {
       void shutdown('http_request');

@@ -12,6 +12,7 @@
 - **3 步驟精靈引導**：只填 Bot Token → 群組輸入 `/bind_lobby` 6 位碼自動完成綁定 → 選用 CDP 獨立捷徑（`Antigravity IDE (Agy-TGR)`，完全不動原系統捷徑）並支援一鍵重啟。
 - **精準本輪 Diff 審核**：每輪 AI 回覆若有檔案修改，自動推送精簡的 `+ / -` 檔案更動卡片，附帶「下載完整 `.diff` 檔」與一鍵 `Accept All` / `Reject All` 按鈕。
 - **靜音穿透通知（Notify-Once）**：平時群組可設為靜音不打擾；當開啟 `/notify` 或 IDE 選單中的 Notify-Once 時，下次重要事件會自動 `@username` 穿透靜音提醒，觸發後自動復歸。
+- **雙向即時動態多語系（i18n）**：內建 `English`、`繁體中文` 與 `简体中文`，可透過 `auto` 跟隨 VS Code 顯示語言，或隨時在 IDE 控制選單／Telegram `/lang` 雙向切換並立即生效（無需重載 IDE），架構支援透過新增單一語系檔輕鬆擴充更多語言。
 
 ---
 
@@ -42,6 +43,7 @@
 | :--- | :--- | :--- |
 | `/whoami` | 任意已加入群組 / Topic | 查詢目前群組的 `Chat ID`、所在 `Topic ID`、個人 `User ID` 與 `@username`（用於手動綁定或排錯）。 |
 | `/bind_lobby` | 欲設為控制大廳的 Topic | 產生一次性 6 位數字驗證碼（有效 5 分鐘），回 IDE 確認後即完成大廳與個人白名單綁定。 |
+| `/lang` | 大廳 / 對話 Topic | 互動切換顯示語言（`自動（跟隨 IDE）` / `English` / `繁體中文` / `简体中文`），立即雙向同步至 Telegram、指令選單與所有已連線的 IDE 視窗（免重載 IDE）。 |
 | `/help` | 大廳 / 對話 Topic | 顯示依目前所在位置整理的簡要指令說明。 |
 
 ### 2. 控制大廳（Lobby）專屬指令
@@ -100,6 +102,7 @@
 | `Agy-TGR: Pause / Resume Remote Service` | 免重載 IDE 手動暫停／恢復 Telegram Bot Polling 與背景同步 |
 | `Agy-TGR: Configure Telegram Settings` | 依目前進度自動導向步驟 1 / 2 / 3 設定精靈 |
 | `Agy-TGR: Configure CDP Mode & Shortcut (Step 3)` | 開啟 CDP 遠端輸入模式與獨立捷徑設定 |
+| `Agy-TGR: Select Display Language (IDE & Telegram)` | 快速切換 IDE 與 Telegram 的顯示語言（免重載立即生效） |
 | `Agy-TGR: Test Telegram Bot Connection` | 測試 Bot Token 與 Supergroup Forum 連線狀態 |
 | `Agy-TGR: Restart Local Daemon` | 重啟本機單例 Daemon（套用 Port 變更或排除異常） |
 | `Agy-TGR: Open Daemon Log` | 開啟 `~/.antigravity-tg-remote/daemon.log` 檢視日誌 |
@@ -109,6 +112,7 @@
 
 | 設定鍵 | 預設值 | 說明 |
 | :--- | :---: | :--- |
+| `agyTgRemote.language` | `"auto"` | 顯示語言設定（`auto` 跟隨 VS Code 語言 / `en` / `zh-TW` / `zh-CN`），同時套用於 IDE 與 Telegram 並雙向即時同步 |
 | `agyTgRemote.telegramChatId` | `""` | Supergroup Chat ID（通常為 `-100` 開頭，步驟 2 自動填入） |
 | `agyTgRemote.telegramUsername` | `""` | Notify-Once 觸發時要 `@tag` 的使用者名稱（不含 `@`） |
 | `agyTgRemote.telegramUserId` | `""` | 授權白名單使用的數字 User ID |
@@ -162,6 +166,7 @@
 | **v0.5 跨輪還原** | `/undo` 選擇還原點、預覽受影響檔案、60 秒二次確認、清空 IDE 輸入框並回傳完整可複製原文 | ✅ | ⏳ | ⏳ | v0.5.5 實測通過 |
 | **v0.5 引導與提醒** | `setMyCommands` 群組 `chat` scope 同步、步驟 1/2 群組前置設定指引與 `/bind_lobby` 管理員權限檢查 | ✅ | ⏳ | ⏳ | v0.5.5 實測通過 |
 | **v0.5 引導與提醒** | `/link_topic`、`/sync`、`/new_topic` 提前提醒目標專案視窗未開啟（含 2 分鐘防重複冷卻） | ✅ | ⏳ | ⏳ | v0.5.5 實測通過 |
+| **v0.6 多語系 i18n** | 動態多語系（`auto` / `en` / `zh-TW` / `zh-CN`）、IDE 控制選單 ↔ Telegram `/lang` 雙向即時同步、`/remote_mode` 隨語系切換與 `package.nls*.json` | ✅ | ⏳ | ⏳ | v0.6.0 中英雙向實測通過；v0.6.1 新增 `zh-CN` |
 
 ---
 
@@ -211,8 +216,9 @@ npm run package:vsix
 - **v0.3.x（已完成・Linux 全數通過）**：CDP 遠端輸入模式（含多視窗 `parentId` + `conversationId` 鎖定）、跨平台非破壞性獨立捷徑（`Antigravity IDE (Agy-TGR)`）、一鍵 CDP 重啟、`/alias` 專案別名、`/link_topic` & `/new_topic` 指令對齊、回合制 `/sync` 與跨 Workspace 視窗提醒。
 - **v0.4.x（已完成・Linux 全數通過）**：透過可抽離的 CDP 模組（`cdp-approval-ui.js`）實作遠端權限審批、互動提問同步、本機 Accept 後自動清按鈕、即時中間進度文字轉發、`/delete_topic` 與 Markdown 表格自動轉換。
 - **v0.5.x（已完成・Linux 全數通過）**：新增 `cdp-model-selector.js`（`/model` 兩階段切換）、`cdp-slash-commands.js`（`/agent_cmd` 原生指令標籤）、`cdp-sidebar-projects.js`（側欄精準專案對照）、`cdp-conversation-undo.js`（`/undo` 跨輪還原＋預覽受影響檔案＋清空輸入框與回傳完整原文）、`/remote_mode`、多對話切換保護與 UI 排程佇列、手動暫停／恢復服務、反安裝前一鍵清理、按需啟動 `SyncWatcher`、`daemon.log` 5 MB 自動輪替、群組 `chat` scope 指令同步、步驟 1/2 群組設定指引與權限檢查，以及 `/link_topic`・`/sync`・`/new_topic` 提前提醒專案視窗未開啟。
+- **v0.6.x（已完成・Linux 實測通過）**：建立零依賴、編譯期型別安全、可擴展的共享 i18n 系統（`packages/shared/src/i18n/`）與 VS Code `package.nls*.json`，支援 `auto` / `en` / `zh-TW` / `zh-CN` 在 IDE 與 Telegram `/lang` 之間免重載雙向即時同步（包含 Bot 指令選單、`/remote_mode` 預設提示詞與所有 CDP 錯誤訊息）。
 - **跨平台完整實測**：於 Windows 與 macOS 實測捷徑建立、一鍵 CDP 重啟與完整遠端流程並補齊上方相容性矩陣。
 - **未來改進方向**：
   - **在未聊過天的工作區或新建空白專案資料夾中直接開啟新對話**（整合 `storage.json` 與新視窗建立初始對話）。
   - **Daemon 自動熱替換與 Port 變更自動重啟**：同版號重裝 `.vsix` 時透過 `buildHash` 自動替換舊 Daemon、修改 `agyTgRemote.daemonPort` 時自動重啟 Daemon 切換埠號（目前需手動點「重啟本機單例 Daemon」）。
-  - **多語系動態切換（i18n）**：支援擴展端與 Telegram 端依設定（`auto` / `zh-TW` / `en`）動態切換中英文介面與指令說明。
+  - **擴充更多語系**：於 `packages/shared/src/i18n/locales/` 新增語系檔（如 `ja`、`ko` 等）並於 `SUPPORTED_LOCALES` 註冊即可自動啟用。

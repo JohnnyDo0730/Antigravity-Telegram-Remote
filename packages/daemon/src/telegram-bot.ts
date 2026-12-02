@@ -2,25 +2,33 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Bot, InlineKeyboard, InputFile, type ApiClientOptions, type Context } from 'grammy';
-import type {
-  ConfirmBindResult,
-  ConversationRecord,
-  DaemonStatusSnapshot,
-  InteractionRespondResult,
-  InteractionResponseAction,
-  ModelListResult,
-  ModelMenuItem,
-  ModelSelectResult,
-  PendingInteractionCard,
-  PendingLobbyBindInfo,
-  SidebarProjectsResult,
-  SlashCommandItem,
-  SlashCommandListResult,
-  TopicBinding,
-  UndoCheckpointItem,
-  UndoExecuteResult,
-  UndoListResult,
-  UndoPreviewResult
+import {
+  SUPPORTED_LOCALES,
+  formatLocaleSettingLabel,
+  getLocaleMeta,
+  isLocaleSetting,
+  t,
+  type ConfirmBindResult,
+  type ConversationRecord,
+  type DaemonStatusSnapshot,
+  type I18nKey,
+  type InteractionRespondResult,
+  type InteractionResponseAction,
+  type LocaleSetting,
+  type ModelListResult,
+  type ModelMenuItem,
+  type ModelSelectResult,
+  type PendingInteractionCard,
+  type PendingLobbyBindInfo,
+  type SidebarProjectsResult,
+  type SlashCommandItem,
+  type SlashCommandListResult,
+  type SupportedLocale,
+  type TopicBinding,
+  type UndoCheckpointItem,
+  type UndoExecuteResult,
+  type UndoListResult,
+  type UndoPreviewResult
 } from '@agy-tg/shared';
 import {
   TELEGRAM_SAFE_HTML_LIMIT,
@@ -149,17 +157,6 @@ interface UndoConfirmEntry {
   createdAt: number;
 }
 
-const DEFAULT_REMOTE_MODE_PROMPT =
-  '[遠端模式說明]\n' +
-  '我目前是透過手機 Telegram 遠端操作本機 Antigravity IDE，人不在電腦前：\n' +
-  '- 目前可以做：文字討論、讀寫與修改程式碼、執行終端指令、點擊指令審核／提問按鈕、檢視 Diff 與 Accept / Reject。\n' +
-  '- 目前不方便做：操作瀏覽器或 IDE 以外的桌面視窗、手動重啟 IDE 或重新打包／安裝擴展（重啟會中斷目前的遠端連線）、進行需要本機 GUI 視覺操作或拖曳的步驟。\n' +
-  '- 若有需要回電腦才能驗證或手動執行的項目，請記錄為待測／待辦項目即可，不要要求我現在立刻重啟或操作本機視窗。';
-
-const DEFAULT_DESKTOP_MODE_PROMPT =
-  '[操作模式更新]\n' +
-  '我目前已回到電腦前直接操作 Antigravity IDE，先前的遠端操作限制已解除，可以正常執行本機視窗操作、重新打包／重載擴展與手動測試。';
-
 interface ProgressTracker {
   messageId: number;
   lastEditMs: number;
@@ -190,16 +187,16 @@ interface PullSession {
   createdAt: number;
 }
 
-function formatRelativeTime(ms: number): string {
-  if (!ms) return '未知時間';
+function formatRelativeTime(ms: number, locale: SupportedLocale): string {
+  if (!ms) return t(locale, 'bot.time.unknown');
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (diffSec < 60) return '剛剛';
+  if (diffSec < 60) return t(locale, 'bot.time.justNow');
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin} 分鐘前`;
+  if (diffMin < 60) return t(locale, 'bot.time.minsAgo', { n: diffMin });
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} 小時前`;
+  if (diffHr < 24) return t(locale, 'bot.time.hoursAgo', { n: diffHr });
   const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 14) return `${diffDay} 天前`;
+  if (diffDay < 14) return t(locale, 'bot.time.daysAgo', { n: diffDay });
   const d = new Date(ms);
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
@@ -246,6 +243,14 @@ export class TelegramBotEngine {
 
   constructor(private readonly opts: TelegramBotEngineOptions) {}
 
+  private getLocale(): SupportedLocale {
+    return this.opts.state.getEffectiveLocale();
+  }
+
+  private tr(key: I18nKey, params?: Record<string, string | number | undefined | null>): string {
+    return t(this.getLocale(), key, params);
+  }
+
   isRunning(): boolean {
     return this.running;
   }
@@ -265,10 +270,10 @@ export class TelegramBotEngine {
 
   async confirmLobbyBind(code: string): Promise<ConfirmBindResult> {
     if (!this.hasPendingLobbyBind() || !this.pendingLobbyBind) {
-      return { ok: false, error: '目前沒有待確認的綁定請求（或已超過 5 分鐘過期），請先在 Telegram 大廳輸入 /bind_lobby。' };
+      return { ok: false, error: this.tr('bot.bind.noPending') };
     }
     if (code.trim() !== this.pendingLobbyBind.code) {
-      return { ok: false, error: '6 位驗證碼不正確，請確認 Telegram 中 /bind_lobby 回傳的驗證碼。' };
+      return { ok: false, error: this.tr('bot.bind.badCode') };
     }
 
     const bind = this.pendingLobbyBind;
@@ -287,11 +292,12 @@ export class TelegramBotEngine {
 
     await this.sendHtml(
       bind.lobbyTopicId,
-      `✅ <b>綁定完成！</b>\n` +
-        `• 群組：${escapeHtml(bind.chatTitle || bind.chatId)}\n` +
-        `• 控制大廳 Topic：<code>${bind.lobbyTopicId ?? 'General'}</code>\n` +
-        `• 授權帳號：${bind.username ? `@${escapeHtml(bind.username)}` : ''} (<code>${bind.userId}</code>)\n\n` +
-        `現在可在此大廳使用 <code>/link_topic</code>、<code>/new_topic</code>、<code>/list</code>、<code>/status</code>！`
+      this.tr('bot.bind.complete', {
+        group: escapeHtml(bind.chatTitle || bind.chatId),
+        lobby: bind.lobbyTopicId ?? this.tr('common.general'),
+        user: bind.username ? `@${escapeHtml(bind.username)}` : '',
+        userId: bind.userId
+      })
     );
 
     return {
@@ -304,34 +310,35 @@ export class TelegramBotEngine {
     };
   }
 
-  private async syncBotCommandMenu(): Promise<void> {
+  async syncBotCommandMenu(): Promise<void> {
     if (!this.bot) return;
     const isBound = Boolean(this.opts.state.getConfig().telegramChatId.trim());
     const commands = isBound
       ? [
-          { command: 'link_topic', description: '[大廳] 將本機既有對話連結成新 Topic' },
-          { command: 'new_topic', description: '[大廳] 從遠端對專案建立全新對話' },
-          { command: 'alias', description: '[大廳] 設定或重設專案名稱別名' },
-          { command: 'list', description: '[大廳] 查看各 Topic 同步狀態' },
-          { command: 'status', description: '[大廳] 查看本機 Daemon 與 IDE 狀態' },
-          { command: 'sync', description: '[對話] 同步最新對話並進入 ACTIVE' },
-          { command: 'model', description: '[對話] 切換目前使用的模型與思考程度' },
-          { command: 'agent_cmd', description: '[對話] 選擇 Antigravity 原生 / 指令並套用至下則訊息' },
-          { command: 'remote_mode', description: '[對話] 帶入遠端／回電腦操作提示詞給 Agent' },
-          { command: 'notify', description: '[對話] 切換 Notify-Once 強制通知標籤' },
-          { command: 'diff', description: '[對話] 檢視專案變更並確認/還原' },
-          { command: 'undo', description: '[對話] 選擇還原點退回先前的對話與檔案變更' },
-          { command: 'stop', description: '[對話] 中斷執行中的 Agent' },
-          { command: 'idle', description: '[對話] 手動切回 IDLE 靜音模式' },
-          { command: 'unlink_topic', description: '[對話] 解除同步並刪除此 Topic（保留本機對話）' },
-          { command: 'delete_topic', description: '[對話] 永久刪除或封存本機對話與此 Topic' },
-          { command: 'bind_lobby', description: '[設定] 重新綁定目前主題為控制大廳' },
-          { command: 'whoami', description: '[設定] 查詢 Chat ID、Topic ID 與 User ID' },
-          { command: 'help', description: '顯示指令說明' }
+          { command: 'link_topic', description: this.tr('bot.cmd.link_topic') },
+          { command: 'new_topic', description: this.tr('bot.cmd.new_topic') },
+          { command: 'alias', description: this.tr('bot.cmd.alias') },
+          { command: 'list', description: this.tr('bot.cmd.list') },
+          { command: 'status', description: this.tr('bot.cmd.status') },
+          { command: 'sync', description: this.tr('bot.cmd.sync') },
+          { command: 'model', description: this.tr('bot.cmd.model') },
+          { command: 'agent_cmd', description: this.tr('bot.cmd.agent_cmd') },
+          { command: 'remote_mode', description: this.tr('bot.cmd.remote_mode') },
+          { command: 'notify', description: this.tr('bot.cmd.notify') },
+          { command: 'diff', description: this.tr('bot.cmd.diff') },
+          { command: 'undo', description: this.tr('bot.cmd.undo') },
+          { command: 'stop', description: this.tr('bot.cmd.stop') },
+          { command: 'idle', description: this.tr('bot.cmd.idle') },
+          { command: 'unlink_topic', description: this.tr('bot.cmd.unlink_topic') },
+          { command: 'delete_topic', description: this.tr('bot.cmd.delete_topic') },
+          { command: 'lang', description: this.tr('bot.cmd.lang') },
+          { command: 'bind_lobby', description: this.tr('bot.cmd.bind_lobby') },
+          { command: 'whoami', description: this.tr('bot.cmd.whoami') },
+          { command: 'help', description: this.tr('bot.cmd.help') }
         ]
       : [
-          { command: 'whoami', description: '查詢目前群組 Chat ID、Topic ID 與 User ID' },
-          { command: 'bind_lobby', description: '綁定目前主題為 #控制大廳（產生驗證碼）' }
+          { command: 'whoami', description: this.tr('bot.cmd.unboundWhoami') },
+          { command: 'bind_lobby', description: this.tr('bot.cmd.unboundBind') }
         ];
 
     const chatIdRaw = this.opts.state.getConfig().telegramChatId.trim();
@@ -550,21 +557,18 @@ export class TelegramBotEngine {
 
   private async ensureLobbyOnly(threadId: number | undefined): Promise<boolean> {
     if (this.isLobbyThread(threadId)) return true;
-    await this.sendHtml(threadId, '⚠️ 此指令僅限在 <b>#控制大廳</b> 使用，無法在對話 Topic 執行。');
+    await this.sendHtml(threadId, this.tr('bot.guard.lobbyOnly'));
     return false;
   }
 
   private async ensureTopicOnly(threadId: number | undefined): Promise<TopicBinding | null> {
     if (!threadId || this.isLobbyThread(threadId)) {
-      await this.sendHtml(threadId, '⚠️ 此指令僅限在<b>已綁定的對話 Topic</b> 內使用，無法在 #控制大廳 執行。');
+      await this.sendHtml(threadId, this.tr('bot.guard.topicOnly'));
       return null;
     }
     const topic = this.opts.state.getTopicById(threadId);
     if (!topic) {
-      await this.sendHtml(
-        threadId,
-        '⚠️ 此 Topic 尚未綁定任何 Antigravity 對話（請到 #控制大廳 使用 <code>/link_topic</code> 或 <code>/new_topic</code>）。'
-      );
+      await this.sendHtml(threadId, this.tr('bot.guard.topicUnbound'));
       return null;
     }
     return topic;
@@ -576,13 +580,14 @@ export class TelegramBotEngine {
       const chatId = ctx.chat?.id;
       const threadId = ctx.message?.message_thread_id;
       const userId = ctx.from?.id;
-      const username = ctx.from?.username ? `@${ctx.from.username}` : '(未設定)';
+      const username = ctx.from?.username ? `@${ctx.from.username}` : this.tr('common.notSet');
       await ctx.reply(
-        `<b>身分與聊天室資訊</b>\n` +
-          `• Chat ID: <code>${chatId}</code>\n` +
-          `• Topic ID: <code>${threadId ?? 'General (none)'}</code>\n` +
-          `• User ID: <code>${userId}</code>\n` +
-          `• Username: ${escapeHtml(username)}`,
+        this.tr('bot.whoami.body', {
+          chatId: String(chatId ?? ''),
+          topicId: threadId ?? `${this.tr('common.general')} (none)`,
+          userId: String(userId ?? ''),
+          username: escapeHtml(username)
+        }),
         { parse_mode: 'HTML', message_thread_id: threadId }
       );
     });
@@ -602,10 +607,7 @@ export class TelegramBotEngine {
       const isForum = chat && 'is_forum' in chat ? Boolean(chat.is_forum) : false;
 
       if (!chat || chat.type !== 'supergroup' || !isForum) {
-        await ctx.reply(
-          '⚠️ 請在<b>已開啟 Forum Topics（主題模式）的 Supergroup</b> 內執行 <code>/bind_lobby</code>。',
-          { parse_mode: 'HTML', message_thread_id: threadId }
-        );
+        await ctx.reply(this.tr('bot.bind.needForum'), { parse_mode: 'HTML', message_thread_id: threadId });
         return;
       }
 
@@ -614,13 +616,9 @@ export class TelegramBotEngine {
       try {
         const meMember = await ctx.api.getChatMember(chat.id, ctx.me.id);
         if (meMember.status !== 'administrator') {
-          permWarning =
-            `\n\n⚠️ <b>偵測到 Bot 尚未設為群組管理員</b>：\n` +
-            `請在群組設定中將 Bot 設為管理員並開啟「<b>管理主題（Manage Topics）</b>」權限，否則無法自動建立／更名／刪除 Topic。`;
+          permWarning = this.tr('bot.bind.warnNotAdmin');
         } else if (!meMember.can_manage_topics) {
-          permWarning =
-            `\n\n⚠️ <b>偵測到 Bot 缺少「管理主題（Manage Topics）」權限</b>：\n` +
-            `請在群組管理員權限中為 Bot 開啟「<b>管理主題</b>」，否則無法自動建立／更名／刪除 Topic。`;
+          permWarning = this.tr('bot.bind.warnNoManageTopics');
         }
       } catch {
         // Ignore getChatMember failure
@@ -639,12 +637,14 @@ export class TelegramBotEngine {
       this.opts.onStateChanged();
 
       await ctx.reply(
-        `🔐 <b>控制大廳綁定驗證碼：</b> <code>${code}</code>（5 分鐘內有效）\n\n` +
-          `• Chat ID: <code>${chat.id}</code>\n` +
-          `• 控制大廳 Topic ID: <code>${threadId ?? 'General'}</code>\n` +
-          `• User ID: <code>${userId}</code>\n` +
-          `• Username: ${username ? `@${escapeHtml(username)}` : '(未設定)'}${permWarning}\n\n` +
-          `請回到 Antigravity IDE 點選右下角 <b>Agy-TGR → 步驟 2：綁定控制大廳</b>，輸入上方 6 位驗證碼即可一鍵完成設定！`,
+        this.tr('bot.bind.codeReply', {
+          code,
+          chatId: String(chat.id),
+          lobby: threadId ?? this.tr('common.general'),
+          userId,
+          username: username ? `@${escapeHtml(username)}` : escapeHtml(this.tr('common.notSet')),
+          permWarning
+        }),
         { parse_mode: 'HTML', message_thread_id: threadId }
       );
     });
@@ -657,32 +657,12 @@ export class TelegramBotEngine {
 
     bot.command('help', async (ctx) => {
       const threadId = ctx.message?.message_thread_id;
-      await this.sendHtml(
-        threadId,
-        `<b>Antigravity-Telegram-Remote (Agy-TGR) 指令一覽</b>\n\n` +
-          `<b>📌 #控制大廳 專用</b>\n` +
-          `• <code>/link_topic</code> — 選擇本機既有對話連結成新 Topic\n` +
-          `• <code>/new_topic</code> — 選擇專案遠端建立全新對話\n` +
-          `• <code>/alias</code> — 選擇專案設定或重設簡短別名\n` +
-          `• <code>/list</code> — 查看所有 Topic 同步狀態\n` +
-          `• <code>/status</code> — 查看 Daemon 與 IDE 連線資訊\n\n` +
-          `<b>💬 對話 Topic 專用</b>\n` +
-          `• 直接傳文字／圖片 — 送入對應對話並進入 ACTIVE\n` +
-          `• <code>/sync</code> — 同步最新對話並進入 ACTIVE\n` +
-          `• <code>/model</code> — 互動切換目前使用的模型與思考程度\n` +
-          `• <code>/agent_cmd</code> — 選擇 Antigravity 原生 / 指令（如 /btw、/compact）\n` +
-          `• <code>/remote_mode</code> — 插入遠端／回電腦操作模式提示詞給 Agent\n` +
-          `• <code>/notify</code> — 切換 Notify-Once（與 IDE 狀態列同步）\n` +
-          `• <code>/diff</code> — 檢視本輪程式更動與 Accept/Reject 按鈕\n` +
-          `• <code>/undo</code> — 選擇還原點退回先前的對話與檔案變更（附預覽與二次確認）\n` +
-          `• <code>/stop</code> — 中斷執行中的 Agent\n` +
-          `• <code>/idle</code> — 手動切回 IDLE 靜音模式\n` +
-          `• <code>/unlink_topic</code> — 解除同步並刪除此 Topic（保留本機對話）\n` +
-          `• <code>/delete_topic</code> — 永久刪除或封存本機對話與此 Topic（附二次確認）\n\n` +
-          `<b>⚙️ 通用設定</b>\n` +
-          `• <code>/bind_lobby</code> — 綁定／切換 #控制大廳\n` +
-          `• <code>/whoami</code> — 查看 Chat ID / Topic ID / User ID`
-      );
+      await this.sendHtml(threadId, this.tr('bot.help.body'));
+    });
+
+    bot.command('lang', async (ctx) => {
+      const threadId = ctx.message?.message_thread_id;
+      await this.handleLangCommand(threadId);
     });
 
     bot.command('status', async (ctx) => {
@@ -693,21 +673,26 @@ export class TelegramBotEngine {
         st.windows.length > 0
           ? st.windows
               .map((w, i) => {
-                const wsNames = w.workspacePaths.map((p) => path.basename(p)).join(', ') || '(無工作區)';
-                return `  ${i + 1}. <code>${escapeHtml(wsNames)}</code> ${w.hasLsCreds ? '✅' : '⚠️ 無 LS 憑證'}`;
+                const wsNames = w.workspacePaths.map((p) => path.basename(p)).join(', ') || this.tr('bot.status.noWorkspace');
+                return `  ${i + 1}. <code>${escapeHtml(wsNames)}</code> ${w.hasLsCreds ? '✅' : this.tr('bot.status.noLsCreds')}`;
               })
               .join('\n')
-          : '  （目前無已連線的 Antigravity IDE 視窗）';
+          : this.tr('bot.status.noWindows');
 
       await this.sendHtml(
         threadId,
-        `<b>🖥️ Agy-TGR 運作狀態</b>\n` +
-          `• Daemon PID: <code>${st.pid}</code> (127.0.0.1:${st.port})\n` +
-          `• 運行時間: <code>${st.uptimeSec}s</code>\n` +
-          `• Bot: @${escapeHtml(st.botUsername || 'unknown')} (${st.botRunning ? '🟢 Polling' : '🔴 Stopped'})\n` +
-          `• 全域 Notify-Once: ${st.globalNotifyOnce ? '🔔 <b>ON</b>' : '🔕 OFF'}\n` +
-          `• Topics: <b>${st.activeTopics}</b> ACTIVE / ${st.totalTopics} 總計\n` +
-          `• 已連線 IDE 視窗 (${st.connectedWindows}):\n${windowLines}`
+        this.tr('bot.status.body', {
+          pid: st.pid,
+          port: st.port,
+          uptime: st.uptimeSec,
+          bot: escapeHtml(st.botUsername || this.tr('common.unknown')),
+          botState: st.botRunning ? '🟢 Polling' : '🔴 Stopped',
+          notify: st.globalNotifyOnce ? '🔔 <b>ON</b>' : '🔕 OFF',
+          active: st.activeTopics,
+          total: st.totalTopics,
+          count: st.connectedWindows,
+          windows: windowLines
+        })
       );
     });
 
@@ -717,26 +702,28 @@ export class TelegramBotEngine {
       await this.pruneDeletedTopics();
       const topics = this.opts.state.listTopics();
       if (topics.length === 0) {
-        await this.sendHtml(
-          threadId,
-          '目前尚未綁定任何對話 Topic。請在此大廳使用 <code>/link_topic</code> 或 <code>/new_topic</code>。'
-        );
+        await this.sendHtml(threadId, this.tr('bot.list.empty'));
         return;
       }
 
       const now = Date.now();
-      const lines = topics.map((t) => {
-        const isActive = t.state === 'ACTIVE' && (!t.activeUntil || Date.parse(t.activeUntil) > now);
+      const lines = topics.map((topicItem) => {
+        const isActive = topicItem.state === 'ACTIVE' && (!topicItem.activeUntil || Date.parse(topicItem.activeUntil) > now);
         const icon = isActive ? '💬' : '💤';
         const remain =
-          isActive && t.activeUntil
-            ? ` (剩 ${Math.max(1, Math.ceil((Date.parse(t.activeUntil) - now) / 60_000))} 分)`
+          isActive && topicItem.activeUntil
+            ? this.tr('bot.list.remainMin', {
+                mins: Math.max(1, Math.ceil((Date.parse(topicItem.activeUntil) - now) / 60_000))
+              })
             : '';
-        const notify = t.notifyOnce ? ' 🔔' : '';
-        return `${icon} <b>[${escapeHtml(t.projectName)}] ${escapeHtml(t.title)}</b>${notify}\n   Topic <code>${t.topicId}</code> · <code>${t.conversationId.slice(0, 8)}</code>${remain}`;
+        const notify = topicItem.notifyOnce ? ' 🔔' : '';
+        return `${icon} <b>[${escapeHtml(topicItem.projectName)}] ${escapeHtml(topicItem.title)}</b>${notify}\n   Topic <code>${topicItem.topicId}</code> · <code>${topicItem.conversationId.slice(0, 8)}</code>${remain}`;
       });
 
-      await this.sendHtml(threadId, `<b>📋 已同步對話清單 (${topics.length})</b>\n\n${lines.join('\n\n')}`);
+      await this.sendHtml(
+        threadId,
+        this.tr('bot.list.header', { count: topics.length, lines: lines.join('\n\n') })
+      );
     });
 
     bot.command('link_topic', async (ctx) => {
@@ -768,7 +755,7 @@ export class TelegramBotEngine {
       if (rawArg) {
         const parsed = Number.parseInt(rawArg, 10);
         if (!Number.isFinite(parsed) || parsed < 1) {
-          await this.sendHtml(topic.topicId, '⚠️ 請輸入有效的輪數，例如 <code>/sync</code> 或 <code>/sync 3</code>（上限 10 輪）。');
+          await this.sendHtml(topic.topicId, this.tr('bot.sync.badCount'));
           return;
         }
         count = Math.min(10, parsed);
@@ -783,12 +770,7 @@ export class TelegramBotEngine {
       const nextGlobal = this.opts.state.toggleGlobalNotifyOnce();
       this.opts.state.setTopicNotifyOnce(topic.topicId, nextGlobal);
       this.opts.onStateChanged();
-      await this.sendHtml(
-        topic.topicId,
-        nextGlobal
-          ? '🔔 <b>Notify-Once 已開啟</b>（IDE 狀態列已同步）。下次 Agent 回覆時將強制 @tag 提醒你。'
-          : '🔕 <b>Notify-Once 已關閉</b>（IDE 狀態列已同步）。'
-      );
+      await this.sendHtml(topic.topicId, this.tr(nextGlobal ? 'bot.notify.on' : 'bot.notify.off'));
     });
 
     bot.command('idle', async (ctx) => {
@@ -799,7 +781,7 @@ export class TelegramBotEngine {
       this.clearProgressMessage(topic.topicId);
       await this.updateTopicTitle(topic);
       this.opts.onStateChanged();
-      await this.sendHtml(topic.topicId, '💤 已切換為 <b>IDLE</b> 靜音模式。傳送訊息或 <code>/sync</code> 可再次喚醒。');
+      await this.sendHtml(topic.topicId, this.tr('bot.idle.done'));
     });
 
     bot.command('stop', async (ctx) => {
@@ -813,11 +795,11 @@ export class TelegramBotEngine {
           { conversationId: topic.conversationId },
           { workspacePath }
         );
-        await this.sendHtml(topic.topicId, '🛑 已發送中斷指令給 Antigravity Agent。');
+        await this.sendHtml(topic.topicId, this.tr('bot.stop.done'));
       } catch (err) {
         await this.sendHtml(
           topic.topicId,
-          `❌ 中斷失敗：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`
+          this.tr('bot.stop.fail', { err: escapeHtml(err instanceof Error ? err.message : String(err)) })
         );
       }
     });
@@ -941,9 +923,15 @@ export class TelegramBotEngine {
           await this.handleUndoCallback(ctx, data);
           return;
         }
+        if (data.startsWith('lang:')) {
+          await this.handleLangCallback(ctx, data);
+          return;
+        }
       } catch (err) {
         await ctx.answerCallbackQuery({
-          text: `操作失敗: ${err instanceof Error ? err.message.slice(0, 120) : 'unknown'}`,
+          text: this.tr('common.opFailed', {
+            err: err instanceof Error ? err.message.slice(0, 120) : this.tr('common.unknown')
+          }),
           show_alert: true
         });
       }
@@ -969,7 +957,7 @@ export class TelegramBotEngine {
       const pending = this.pendingAddByUser.get(userId);
       if (pending && pending.threadId === threadId && Date.now() - pending.createdAt < 5 * 60_000) {
         this.pendingAddByUser.delete(userId);
-        await this.sendHtml(threadId, `⏳ 正在於 <b>${escapeHtml(pending.projectName)}</b> 建立新對話...`);
+        await this.sendHtml(threadId, this.tr('bot.new.creating', { project: escapeHtml(pending.projectName) }));
         await this.createNewConversationAndTopic(threadId, pending, text);
         return;
       }
@@ -989,7 +977,7 @@ export class TelegramBotEngine {
       const pendingRemoteNote = this.pendingRemoteNoteByTopic.get(threadId);
       if (pendingRemoteNote && Date.now() - pendingRemoteNote.createdAt < 5 * 60_000) {
         this.pendingRemoteNoteByTopic.delete(threadId);
-        outboundText = `${pendingRemoteNote.text}\n\n---\n[用戶輸入]\n${text}`;
+        outboundText = `${pendingRemoteNote.text}\n\n---\n${this.tr('bot.rmode.userInputHeader')}\n${text}`;
       }
 
       const pendingAgentCmd = this.pendingAgentCmdByTopic.get(threadId);
@@ -1017,17 +1005,68 @@ export class TelegramBotEngine {
         const savedPath = await this.downloadTelegramFile(best.file_id, topic.conversationId, 'jpg');
         const caption = (ctx.message.caption || '').trim();
         const prompt = caption
-          ? `[Telegram 圖片] 請先使用 read_file 讀取圖片檔案：${savedPath}\n\n使用者說明：${caption}`
-          : `[Telegram 圖片] 請使用 read_file 讀取圖片檔案並回應：${savedPath}`;
+          ? this.tr('bot.photo.withCaption', { path: savedPath, caption })
+          : this.tr('bot.photo.noCaption', { path: savedPath });
 
-        await this.forwardUserPromptToIde(topic, prompt, `🖼️ 圖片已下載至本機並送入對話`);
+        await this.forwardUserPromptToIde(topic, prompt, this.tr('bot.photo.ack'));
       } catch (err) {
         await this.sendHtml(
           threadId,
-          `❌ 圖片接收失敗：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`
+          this.tr('bot.photo.fail', { err: escapeHtml(err instanceof Error ? err.message : String(err)) })
         );
       }
     });
+  }
+
+  private async handleLangCommand(threadId: number | undefined): Promise<void> {
+    const cfg = this.opts.state.getConfig();
+    const currentSetting: LocaleSetting = isLocaleSetting(cfg.language) ? cfg.language : 'auto';
+    const effective = this.getLocale();
+    const activeMeta = getLocaleMeta(effective);
+
+    const kb = new InlineKeyboard();
+    const autoMark = currentSetting === 'auto' ? '✅ ' : '';
+    kb.text(`${autoMark}🌐 ${this.tr('locale.auto')}`, 'lang:set:auto').row();
+
+    for (const meta of SUPPORTED_LOCALES) {
+      const mark = currentSetting === meta.code ? '✅ ' : '';
+      const label =
+        meta.englishName === meta.nativeName ? meta.nativeName : `${meta.nativeName} (${meta.englishName})`;
+      kb.text(`${mark}${label}`, `lang:set:${meta.code}`).row();
+    }
+
+    await this.sendHtml(
+      threadId,
+      this.tr('bot.lang.body', {
+        setting: escapeHtml(formatLocaleSettingLabel(currentSetting, effective)),
+        active: escapeHtml(activeMeta.nativeName)
+      }),
+      kb
+    );
+  }
+
+  private async handleLangCallback(ctx: Context, data: string): Promise<void> {
+    const parts = data.split(':');
+    if (parts[1] !== 'set') return;
+    const rawLang = parts[2];
+    if (!isLocaleSetting(rawLang)) return;
+
+    const updated = this.opts.state.setLanguage(rawLang);
+    await this.syncBotCommandMenu();
+    this.opts.onStateChanged();
+
+    const nextLabel = formatLocaleSettingLabel(updated.language, updated.effectiveLocale);
+    await ctx.answerCallbackQuery({
+      text: t(updated.effectiveLocale, 'bot.lang.updatedToast', { label: nextLabel })
+    });
+    try {
+      await ctx.editMessageText(
+        t(updated.effectiveLocale, 'bot.lang.updatedMsg', { label: escapeHtml(nextLabel) }),
+        { parse_mode: 'HTML', reply_markup: undefined }
+      );
+    } catch {
+      // ignore if unchanged
+    }
   }
 
   resolveTopicWorkspacePath(topic: TopicBinding): string | undefined {
@@ -1091,15 +1130,14 @@ export class TelegramBotEngine {
       createdAt: now
     });
 
-    const kb = new InlineKeyboard().text('📂 在 IDE 新視窗開啟該專案', `openws:${key}`);
-    const noteText =
-      options?.note ||
-      'Agent 仍會在原工作區路徑執行（不會寫錯資料夾），但部分依賴當前視窗的行為（如 Accept/Reject）可能受限。建議先開啟該專案視窗再開始改檔。';
+    const kb = new InlineKeyboard().text(this.tr('bot.ws.btnOpen'), `openws:${key}`);
+    const noteText = options?.note || this.tr('bot.ws.defaultNote');
     await this.sendHtml(
       threadId,
-      `⚠️ <b>目標專案目前未在任何 IDE 視窗開啟</b>\n` +
-        `• 專案工作區：<code>${escapeHtml(workspacePath)}</code>\n` +
-        `<i>${escapeHtml(noteText)}</i>`,
+      this.tr('bot.ws.warnCard', {
+        path: escapeHtml(workspacePath),
+        note: escapeHtml(noteText)
+      }),
       kb
     );
   }
@@ -1115,7 +1153,7 @@ export class TelegramBotEngine {
   private async handleOpenWorkspaceCallback(ctx: Context, key: string): Promise<void> {
     const cached = this.openWorkspaceCache.get(key);
     if (!cached) {
-      await ctx.answerCallbackQuery({ text: '此按鈕已過期，請重試操作', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.ws.btnExpired'), show_alert: true });
       return;
     }
 
@@ -1126,7 +1164,7 @@ export class TelegramBotEngine {
           this.workspaceWarnCooldownByKey.delete(k);
         }
       }
-      await ctx.answerCallbackQuery({ text: `正在新視窗開啟 ${cached.projectName}...` });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.ws.openingToast', { project: cached.projectName }) });
       try {
         await ctx.editMessageReplyMarkup({ reply_markup: undefined });
       } catch {
@@ -1134,11 +1172,16 @@ export class TelegramBotEngine {
       }
       await this.sendHtml(
         ctx.callbackQuery?.message?.message_thread_id,
-        `📂 已於 Antigravity IDE 新視窗開啟專案 <b>${escapeHtml(cached.projectName)}</b>（<code>${escapeHtml(cached.workspacePath)}</code>），視窗啟動完成後將自動連線。`
+        this.tr('bot.ws.openedMsg', {
+          project: escapeHtml(cached.projectName),
+          path: escapeHtml(cached.workspacePath)
+        })
       );
     } catch (err) {
       await ctx.answerCallbackQuery({
-        text: `開啟失敗：${err instanceof Error ? err.message.slice(0, 100) : 'unknown'}`,
+        text: this.tr('bot.ws.openFailToast', {
+          err: err instanceof Error ? err.message.slice(0, 100) : this.tr('common.unknown')
+        }),
         show_alert: true
       });
     }
@@ -1367,12 +1410,13 @@ export class TelegramBotEngine {
     const lines: string[] = [];
     const kb = new InlineKeyboard();
 
+    const locale = this.getLocale();
     for (let i = 0; i < slice.length; i++) {
       const globalIdx = start + i;
       const num = globalIdx + 1;
       const item = slice[i];
       const runBadge = item.conv.state?.runState === 'RUN_STATE_RUNNING' ? '🟢' : '⚪';
-      const relTime = formatRelativeTime(item.updatedMs);
+      const relTime = formatRelativeTime(item.updatedMs, locale);
       lines.push(
         `<b>${num}.</b> ${runBadge} <b>${escapeHtml(item.projectName)}</b> · <code>${escapeHtml(relTime)}</code>\n` +
           `   ${escapeHtml(item.title)}`
@@ -1387,19 +1431,26 @@ export class TelegramBotEngine {
     if (totalPages > 1) {
       kb.row();
       if (safePage > 0) {
-        kb.text('⬅️ 上一頁', `pullpage:${sessionId}:${safePage - 1}`);
+        kb.text(this.tr('common.prevPage'), `pullpage:${sessionId}:${safePage - 1}`);
       }
       if (safePage + 1 < totalPages) {
-        kb.text(`More ➡️ (${safePage + 2}/${totalPages})`, `pullpage:${sessionId}:${safePage + 1}`);
+        kb.text(
+          this.tr('common.nextPage', { next: safePage + 2, total: totalPages }),
+          `pullpage:${sessionId}:${safePage + 1}`
+        );
       }
     }
 
-    const filterNote = session.filter ? ` · 篩選: <code>${escapeHtml(session.filter)}</code>` : '';
-    const html =
-      `<b>🔗 選擇要連結成 Topic 的本機對話</b>\n` +
-      `<i>依最近使用排序 · 第 ${safePage + 1}/${totalPages} 頁（共 ${total} 筆未綁定）${filterNote}</i>\n\n` +
-      `${lines.join('\n\n')}\n\n` +
-      `點擊下方對應編號立即建立 Topic：`;
+    const filterNote = session.filter
+      ? this.tr('bot.link.filterNote', { filter: escapeHtml(session.filter) })
+      : '';
+    const html = this.tr('bot.link.header', {
+      page: safePage + 1,
+      totalPages,
+      total,
+      filterNote,
+      lines: lines.join('\n\n')
+    });
 
     return { html, kb };
   }
@@ -1419,7 +1470,7 @@ export class TelegramBotEngine {
     } catch (err) {
       await this.sendHtml(
         threadId,
-        `❌ 無法讀取本機對話清單（請確認 Antigravity IDE 視窗已開啟）：\n<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`
+        this.tr('bot.link.fetchFail', { err: escapeHtml(err instanceof Error ? err.message : String(err)) })
       );
       return;
     }
@@ -1437,8 +1488,8 @@ export class TelegramBotEngine {
       await this.sendHtml(
         threadId,
         filter
-          ? `找不到符合「<code>${escapeHtml(filter)}</code>」的未綁定本機對話。`
-          : '本機最近的對話都已經建立過對應的 Topic 囉！（可用 <code>/list</code> 查看）'
+          ? this.tr('bot.link.emptyFilter', { filter: escapeHtml(filter) })
+          : this.tr('bot.link.emptyAll')
       );
       return;
     }
@@ -1482,7 +1533,7 @@ export class TelegramBotEngine {
   private async handlePullPageSwitch(ctx: Context, sessionId: string, page: number): Promise<void> {
     const session = this.pullSessions.get(sessionId);
     if (!session) {
-      await ctx.answerCallbackQuery({ text: '此清單已過期，請重新輸入 /link_topic', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.link.expired'), show_alert: true });
       return;
     }
     const { html, kb } = this.renderPullPage(sessionId, session, page);
@@ -1503,14 +1554,14 @@ export class TelegramBotEngine {
     const session = this.pullSessions.get(sessionId);
     const cached = session?.items[idx];
     if (!cached) {
-      await ctx.answerCallbackQuery({ text: '此清單已過期，請重新輸入 /link_topic', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.link.expired'), show_alert: true });
       return;
     }
 
     const { conv, projectName, originalProjectName, workspacePath } = cached;
     const existing = this.opts.state.getTopicByConversationId(conv.id);
     if (existing) {
-      await ctx.answerCallbackQuery({ text: `此對話已綁定在 Topic ${existing.topicId}` });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.link.alreadyBound', { topicId: existing.topicId }) });
       return;
     }
 
@@ -1520,7 +1571,7 @@ export class TelegramBotEngine {
       .slice(0, 48);
     const topicName = buildTopicTitle('IDLE', projectName, title);
 
-    await ctx.answerCallbackQuery({ text: `正在建立 Topic: ${topicName}` });
+    await ctx.answerCallbackQuery({ text: this.tr('bot.link.creatingToast', { name: topicName }) });
     const created = await this.bot!.api.createForumTopic(this.getConfiguredChatId(), topicName);
 
     const readTurns = readTranscriptTurns(conv.id, 0);
@@ -1542,17 +1593,18 @@ export class TelegramBotEngine {
 
     await this.sendHtml(
       created.message_thread_id,
-      `✅ 已綁定本機對話 <b>[${escapeHtml(projectName)}] ${escapeHtml(title)}</b>\n` +
-        `• Conversation ID: <code>${conv.id}</code>\n` +
-        `• 目前狀態: 💤 <b>IDLE</b>（預設靜音不洗版）\n\n` +
-        `輸入 <code>/sync</code> 同步最新對話並進入 ACTIVE，或直接在此傳訊息給 Agent！`
+      this.tr('bot.link.welcome', {
+        project: escapeHtml(projectName),
+        title: escapeHtml(title),
+        convId: conv.id
+      })
     );
 
     // Auto-sync the latest 1 turn snapshot while keeping the Topic IDLE
     const latestTurn = readTurns.turns[readTurns.turns.length - 1];
     if (latestTurn) {
       await this.sendTurnToTopic(binding, latestTurn, {
-        headerLabel: '🔄 <b>最新一輪對話快照</b>',
+        headerLabel: this.tr('bot.link.latestSnapshot'),
         showTgPrompts: false
       });
     }
@@ -1562,7 +1614,10 @@ export class TelegramBotEngine {
 
     await this.sendHtml(
       lobbyThreadId,
-      `✅ 已建立 Topic：<b>${escapeHtml(topicName)}</b> (ID: <code>${created.message_thread_id}</code>)`
+      this.tr('bot.link.lobbyCreated', {
+        name: escapeHtml(topicName),
+        topicId: created.message_thread_id
+      })
     );
   }
 
@@ -1635,10 +1690,7 @@ export class TelegramBotEngine {
     }
 
     if (projects.length === 0) {
-      await this.sendHtml(
-        threadId,
-        '目前尚無已知專案映射。請先在此大廳執行一次 <code>/link_topic</code>（或開啟 IDE 專案視窗），即可用 <code>/new_topic</code> 建立新對話。'
-      );
+      await this.sendHtml(threadId, this.tr('bot.new.noProjects'));
       return;
     }
 
@@ -1650,14 +1702,10 @@ export class TelegramBotEngine {
         kb.row();
       }
       const aliasHint = p.alias ? ` <i>(${escapeHtml(p.originalName)})</i>` : '';
-      return `<b>${idx + 1}.</b> <b>${escapeHtml(p.projectName)}</b>${aliasHint} ${p.projectId ? '✅' : '⚠️ (將使用預設專案)'}`;
+      return `<b>${idx + 1}.</b> <b>${escapeHtml(p.projectName)}</b>${aliasHint} ${p.projectId ? '✅' : this.tr('bot.new.defaultProjWarn')}`;
     });
 
-    await this.sendHtml(
-      threadId,
-      `<b>➕ 選擇要新增對話的專案</b>\n\n${lines.join('\n')}\n\n請點擊下方對應編號繼續：`,
-      kb
-    );
+    await this.sendHtml(threadId, this.tr('bot.new.header', { lines: lines.join('\n') }), kb);
     // Clear stale pending states
     this.pendingAddByUser.delete(userId);
     this.pendingAliasByUser.delete(userId);
@@ -1667,7 +1715,7 @@ export class TelegramBotEngine {
     const projects = this.getKnownProjects();
     const picked = projects[idx];
     if (!picked) {
-      await ctx.answerCallbackQuery({ text: '專案選項已過期，請重新輸入 /new_topic', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.new.expired'), show_alert: true });
       return;
     }
     const userId = ctx.from?.id ?? 0;
@@ -1680,16 +1728,13 @@ export class TelegramBotEngine {
       threadId,
       createdAt: Date.now()
     });
-    await ctx.answerCallbackQuery({ text: `已選擇 ${picked.projectName}` });
-    await this.sendHtml(
-      threadId,
-      `已選擇專案 <b>${escapeHtml(picked.projectName)}</b>。\n請直接在此處輸入<b>新對話的第一句提示詞</b>（5 分鐘內有效）：`
-    );
+    await ctx.answerCallbackQuery({ text: this.tr('bot.new.pickedToast', { project: picked.projectName }) });
+    await this.sendHtml(threadId, this.tr('bot.new.enterPrompt', { project: escapeHtml(picked.projectName) }));
 
     // Proactively warn before the user even sends the first prompt if this project's IDE window is not open
     await this.maybeWarnWorkspacePathNotOpen(threadId, picked.projectName, picked.workspacePath, {
       skipCooldown: true,
-      note: '建議在輸入第一句提示詞前先點上方按鈕開啟該專案視窗，避免第一輪修改檔案時 Accept/Reject 或互動面板受限。'
+      note: this.tr('bot.ws.newTopicNote')
     });
   }
 
@@ -1711,7 +1756,7 @@ export class TelegramBotEngine {
               p.originalName.toLowerCase().includes(projQuery.toLowerCase())
           );
         if (!matched) {
-          await this.sendHtml(threadId, `找不到專案「<code>${escapeHtml(projQuery)}</code>」，請先輸入 <code>/alias</code> 查看編號。`);
+          await this.sendHtml(threadId, this.tr('bot.alias.notFound', { query: escapeHtml(projQuery) }));
           return;
         }
         await this.applyProjectAlias(
@@ -1731,10 +1776,7 @@ export class TelegramBotEngine {
     }
 
     if (projects.length === 0) {
-      await this.sendHtml(
-        threadId,
-        '目前尚無已知專案清單。請先執行一次 <code>/link_topic</code> 或確認 Antigravity IDE 視窗已開啟專案。'
-      );
+      await this.sendHtml(threadId, this.tr('bot.alias.noProjects'));
       return;
     }
 
@@ -1746,15 +1788,11 @@ export class TelegramBotEngine {
         kb.row();
       }
       return p.alias
-        ? `<b>${idx + 1}.</b> <b>${escapeHtml(p.alias)}</b> <i>(原名: ${escapeHtml(p.originalName)})</i>`
+        ? `<b>${idx + 1}.</b> <b>${escapeHtml(p.alias)}</b><i>${this.tr('bot.alias.origLabel', { name: escapeHtml(p.originalName) })}</i>`
         : `<b>${idx + 1}.</b> <b>${escapeHtml(p.originalName)}</b>`;
     });
 
-    await this.sendHtml(
-      threadId,
-      `<b>🏷️ 選擇要設定別名的專案</b>\n\n${lines.join('\n')}\n\n請點擊下方對應編號繼續：`,
-      kb
-    );
+    await this.sendHtml(threadId, this.tr('bot.alias.header', { lines: lines.join('\n') }), kb);
     this.pendingAliasByUser.delete(userId);
     this.pendingAddByUser.delete(userId);
   }
@@ -1763,7 +1801,7 @@ export class TelegramBotEngine {
     const projects = this.getKnownProjects();
     const picked = projects[idx];
     if (!picked) {
-      await ctx.answerCallbackQuery({ text: '專案選項已過期，請重新輸入 /alias', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.alias.expired'), show_alert: true });
       return;
     }
     const userId = ctx.from?.id ?? 0;
@@ -1776,11 +1814,13 @@ export class TelegramBotEngine {
       currentDisplayName: picked.projectName,
       createdAt: Date.now()
     });
-    await ctx.answerCallbackQuery({ text: `已選擇 ${picked.projectName}` });
+    await ctx.answerCallbackQuery({ text: this.tr('bot.new.pickedToast', { project: picked.projectName }) });
     await this.sendHtml(
       threadId,
-      `已選擇專案 <b>${escapeHtml(picked.originalName)}</b>${picked.alias ? `（目前別名：<b>${escapeHtml(picked.alias)}</b>）` : ''}。\n` +
-        `請直接輸入新的專案別名（輸入 <code>-</code> 或 <code>reset</code> 可還原原名，5 分鐘內有效）：`
+      this.tr('bot.alias.enterAlias', {
+        original: escapeHtml(picked.originalName),
+        current: picked.alias ? this.tr('bot.alias.currentAlias', { alias: escapeHtml(picked.alias) }) : ''
+      })
     );
   }
 
@@ -1806,21 +1846,25 @@ export class TelegramBotEngine {
     }
 
     const isReset = displayName === target.originalName;
-    const renameNote =
-      updatedTopics.length > 0 ? `\n• 已同步更新 <b>${updatedTopics.length}</b> 個已綁定 Topic 標題。` : '';
+    const note =
+      updatedTopics.length > 0 ? this.tr('bot.alias.renamedTopics', { count: updatedTopics.length }) : '';
 
     await this.sendHtml(
       threadId,
       isReset
-        ? `✅ 已還原專案名稱為原名 <b>${escapeHtml(target.originalName)}</b>。${renameNote}`
-        : `✅ 已將專案 <code>${escapeHtml(target.originalName)}</code> 的別名設為 <b>${escapeHtml(displayName)}</b>！${renameNote}`
+        ? this.tr('bot.alias.restored', { original: escapeHtml(target.originalName), note })
+        : this.tr('bot.alias.updated', {
+            original: escapeHtml(target.originalName),
+            alias: escapeHtml(displayName),
+            note
+          })
     );
   }
 
   private async handleUnlinkCommand(targetTopicId: number): Promise<void> {
     const topic = this.opts.state.getTopicById(targetTopicId);
     if (!topic) {
-      await this.sendHtml(targetTopicId, `Topic <code>${targetTopicId}</code> 目前沒有綁定紀錄。`);
+      await this.sendHtml(targetTopicId, this.tr('bot.unlink.notBound', { topicId: targetTopicId }));
       return;
     }
 
@@ -1846,7 +1890,10 @@ export class TelegramBotEngine {
     if (!deletedTopic) {
       await this.sendHtml(
         targetTopicId,
-        `🔓 已解除綁定 <b>[${escapeHtml(topic.projectName)}] ${escapeHtml(topic.title)}</b>（本機對話已保留；Bot 無權限自動刪除此 Topic，可手動刪除）。`
+        this.tr('bot.unlink.keptTopic', {
+          project: escapeHtml(topic.projectName),
+          title: escapeHtml(topic.title)
+        })
       );
     }
   }
@@ -1867,16 +1914,13 @@ export class TelegramBotEngine {
   private async handleDeleteTopicCommand(targetTopicId: number): Promise<void> {
     const topic = this.opts.state.getTopicById(targetTopicId);
     if (!topic) {
-      await this.sendHtml(targetTopicId, `Topic <code>${targetTopicId}</code> 目前沒有綁定紀錄。`);
+      await this.sendHtml(targetTopicId, this.tr('bot.unlink.notBound', { topicId: targetTopicId }));
       return;
     }
 
     const workspacePath = this.resolveWorkspacePath(topic);
     if (await this.isConversationRunning(topic.conversationId, workspacePath)) {
-      await this.sendHtml(
-        targetTopicId,
-        '⚠️ 此對話的 Agent 目前仍在執行中，無法刪除。\n請先輸入 <code>/stop</code> 中斷任務後再執行 <code>/delete_topic</code>。'
-      );
+      await this.sendHtml(targetTopicId, this.tr('bot.del.runningGuard'));
       return;
     }
 
@@ -1896,19 +1940,19 @@ export class TelegramBotEngine {
     });
 
     const kb = new InlineKeyboard()
-      .text('🗑️ 永久刪除（本機＋Topic）', `del:perm:${key}`)
+      .text(this.tr('bot.del.btnPerm'), `del:perm:${key}`)
       .row()
-      .text('📦 改為封存（Archive＋刪 Topic）', `del:arch:${key}`)
+      .text(this.tr('bot.del.btnArch'), `del:arch:${key}`)
       .row()
-      .text('❌ 取消', `del:cancel:${key}`);
+      .text(this.tr('common.cancel'), `del:cancel:${key}`);
 
     await this.sendHtml(
       targetTopicId,
-      `⚠️ <b>確認刪除本機對話與此 Topic？</b>\n` +
-        `• 專案：<b>[${escapeHtml(topic.projectName)}]</b>\n` +
-        `• 對話：<b>${escapeHtml(topic.title)}</b>\n` +
-        `• ID：<code>${topic.conversationId}</code>\n\n` +
-        `<i>「永久刪除」將徹底清空本機對話且無法復原；若想留存紀錄僅從清單隱藏，請選「改為封存」。（60 秒內有效）</i>`,
+      this.tr('bot.del.confirmCard', {
+        project: escapeHtml(topic.projectName),
+        title: escapeHtml(topic.title),
+        convId: topic.conversationId
+      }),
       kb
     );
   }
@@ -1917,15 +1961,15 @@ export class TelegramBotEngine {
     const [, action, key] = data.split(':');
     const entry = key ? this.deleteConfirmCache.get(key) : undefined;
     if (!entry) {
-      await ctx.answerCallbackQuery({ text: '此刪除確認已過期或已處理', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.del.expired'), show_alert: true });
       return;
     }
 
     if (action === 'cancel') {
       this.deleteConfirmCache.delete(key);
-      await ctx.answerCallbackQuery({ text: '已取消刪除' });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.del.cancelledToast') });
       try {
-        await ctx.editMessageText('❌ 已取消刪除操作（本機對話與此 Topic 皆已保留）。', {
+        await ctx.editMessageText(this.tr('bot.del.cancelledMsg'), {
           parse_mode: 'HTML',
           reply_markup: undefined
         });
@@ -1937,9 +1981,9 @@ export class TelegramBotEngine {
 
     if (Date.now() - entry.createdAt > 60_000) {
       this.deleteConfirmCache.delete(key);
-      await ctx.answerCallbackQuery({ text: '已超過 60 秒確認時限，請重新輸入 /delete_topic', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.del.timeoutToast'), show_alert: true });
       try {
-        await ctx.editMessageText('⌛ 刪除確認已逾時取消，若仍需刪除請重新輸入 <code>/delete_topic</code>。', {
+        await ctx.editMessageText(this.tr('bot.del.timeoutMsg'), {
           parse_mode: 'HTML',
           reply_markup: undefined
         });
@@ -1956,7 +2000,7 @@ export class TelegramBotEngine {
 
     if (await this.isConversationRunning(entry.conversationId, workspacePath)) {
       await ctx.answerCallbackQuery({
-        text: '此對話仍在執行中，請先 /stop 再刪除',
+        text: this.tr('bot.del.runningToast'),
         show_alert: true
       });
       return;
@@ -1973,7 +2017,9 @@ export class TelegramBotEngine {
       );
     } catch (err) {
       await ctx.answerCallbackQuery({
-        text: `操作失敗：${err instanceof Error ? err.message.slice(0, 100) : 'unknown'}`,
+        text: this.tr('common.opFailed', {
+          err: err instanceof Error ? err.message.slice(0, 100) : this.tr('common.unknown')
+        }),
         show_alert: true
       });
       return;
@@ -1988,7 +2034,7 @@ export class TelegramBotEngine {
     this.opts.onStateChanged();
 
     await ctx.answerCallbackQuery({
-      text: action === 'perm' ? '🗑️ 已永久刪除本機對話與 Topic' : '📦 已封存本機對話並刪除 Topic'
+      text: this.tr(action === 'perm' ? 'bot.del.permToast' : 'bot.del.archToast')
     });
 
     let deletedTopic = false;
@@ -2005,9 +2051,10 @@ export class TelegramBotEngine {
     if (!deletedTopic) {
       try {
         await ctx.editMessageText(
-          action === 'perm'
-            ? `🗑️ 已永久刪除本機對話 <b>[${escapeHtml(entry.projectName)}] ${escapeHtml(entry.title)}</b>（Bot 無權限自動刪除此 Topic，可手動刪除）。`
-            : `📦 已封存本機對話 <b>[${escapeHtml(entry.projectName)}] ${escapeHtml(entry.title)}</b>（Bot 無權限自動刪除此 Topic，可手動刪除）。`,
+          this.tr(action === 'perm' ? 'bot.del.permKeptTopic' : 'bot.del.archKeptTopic', {
+            project: escapeHtml(entry.projectName),
+            title: escapeHtml(entry.title)
+          }),
           { parse_mode: 'HTML', reply_markup: undefined }
         );
       } catch {
@@ -2021,9 +2068,7 @@ export class TelegramBotEngine {
     const shortId = escapeHtml(entry.conversationId.slice(0, 8));
     await this.sendHtml(
       lobbyTopicId,
-      action === 'perm'
-        ? `🗑️ 已永久刪除本機對話與 Topic：<b>${label}</b> (<code>${shortId}</code>)`
-        : `📦 已封存本機對話並刪除 Topic：<b>${label}</b> (<code>${shortId}</code>)`
+      this.tr(action === 'perm' ? 'bot.del.lobbyPerm' : 'bot.del.lobbyArch', { label, shortId })
     );
   }
 
@@ -2048,7 +2093,7 @@ export class TelegramBotEngine {
 
       const conv = res.conversation;
       if (!conv?.id) {
-        throw new Error('CreateConversation 未回傳 conversation.id');
+        throw new Error(this.tr('bot.new.noConvId'));
       }
 
       const topicName = buildTopicTitle('ACTIVE', proj.projectName, shortTitle);
@@ -2079,31 +2124,37 @@ export class TelegramBotEngine {
 
       await this.sendHtml(
         created.message_thread_id,
-        `🚀 已建立新對話並進入 <b>ACTIVE</b> 同步（${mins} 分鐘）\n` +
-          `• 專案: <b>${escapeHtml(proj.projectName)}</b>\n` +
-          `• Conversation ID: <code>${conv.id}</code>\n` +
-          `• 初始提示詞: <blockquote>${escapeHtml(initialPrompt.slice(0, 400))}</blockquote>`
+        this.tr('bot.new.topicWelcome', {
+          mins,
+          project: escapeHtml(proj.projectName),
+          convId: conv.id,
+          prompt: escapeHtml(initialPrompt.slice(0, 400))
+        })
       );
 
       await this.maybeWarnWorkspaceNotOpen(createdTopic, this.resolveWorkspacePath(createdTopic));
 
       await this.sendHtml(
         lobbyThreadId,
-        `✅ 已於 <b>${escapeHtml(proj.projectName)}</b> 建立新對話並開好 Topic：<b>${escapeHtml(topicName)}</b>`
+        this.tr('bot.new.lobbyCreated', {
+          project: escapeHtml(proj.projectName),
+          name: escapeHtml(topicName)
+        })
       );
     } catch (err) {
       await this.sendHtml(
         lobbyThreadId,
-        `❌ 建立新對話失敗：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`
+        this.tr('bot.new.createFail', { err: escapeHtml(err instanceof Error ? err.message : String(err)) })
       );
     }
   }
 
-  async sendHostUserPrompt(topicId: number, promptText: string, label = '💻 <b>你（主機端）：</b>'): Promise<void> {
+  async sendHostUserPrompt(topicId: number, promptText: string, label?: string): Promise<void> {
     const clean = promptText.trim();
     if (!clean) return;
+    const effectiveLabel = label ?? this.tr('bot.sync.hostLabel');
     const clipped = clean.length > 500 ? clean.slice(0, 497) + '...' : clean;
-    await this.sendHtml(topicId, `${label}\n<blockquote>${escapeHtml(clipped)}</blockquote>`);
+    await this.sendHtml(topicId, `${effectiveLabel}\n<blockquote>${escapeHtml(clipped)}</blockquote>`);
   }
 
   private async sendTurnToTopic(
@@ -2117,12 +2168,12 @@ export class TelegramBotEngine {
     if (turn.userText) {
       const fromTg = this.opts.state.isTgSentPrompt(topic.topicId, turn.userText);
       if (!fromTg) {
-        const label = options?.headerLabel
-          ? `${options.headerLabel}\n💻 <b>你（主機端）：</b>`
-          : '💻 <b>你（主機端）：</b>';
+        const hostLabel = this.tr('bot.sync.hostLabel');
+        const label = options?.headerLabel ? `${options.headerLabel}\n${hostLabel}` : hostLabel;
         await this.sendHostUserPrompt(topic.topicId, turn.userText, label);
       } else if (options?.showTgPrompts) {
-        const label = options?.headerLabel ? `${options.headerLabel}\n📱 <b>你：</b>` : '📱 <b>你：</b>';
+        const tgLabel = this.tr('bot.sync.tgLabel');
+        const label = options?.headerLabel ? `${options.headerLabel}\n${tgLabel}` : tgLabel;
         await this.sendHostUserPrompt(topic.topicId, turn.userText, label);
       } else if (options?.headerLabel && !turn.assistantText) {
         await this.sendHtml(topic.topicId, options.headerLabel);
@@ -2146,7 +2197,7 @@ export class TelegramBotEngine {
   private async handleTopicSync(topicId: number, count = 1): Promise<void> {
     const topic = this.opts.state.getTopicById(topicId);
     if (!topic) {
-      await this.sendHtml(topicId, '此 Topic 尚未綁定任何 Antigravity 對話。');
+      await this.sendHtml(topicId, this.tr('bot.guard.topicUnbound'));
       return;
     }
 
@@ -2176,7 +2227,7 @@ export class TelegramBotEngine {
     if (fullRead.turns.length === 0) {
       await this.sendHtml(
         topicId,
-        `💬 已進入 <b>ACTIVE</b> 同步模式（${this.opts.state.getConfig().activeTimeoutMinutes} 分鐘），目前此對話尚無內容。`
+        this.tr('bot.sync.empty', { mins: this.opts.state.getConfig().activeTimeoutMinutes })
       );
       await this.maybeWarnWorkspaceNotOpen(topic, workspacePath, { skipCooldown: true });
       return;
@@ -2188,8 +2239,7 @@ export class TelegramBotEngine {
 
     for (let i = 0; i < total; i++) {
       const turn = slice[i];
-      const headerLabel =
-        total > 1 ? `🔄 <b>同步對話 (${i + 1}/${total})</b>` : undefined;
+      const headerLabel = total > 1 ? this.tr('bot.sync.turnHeader', { idx: i + 1, total }) : undefined;
       await this.sendTurnToTopic(topic, turn, {
         headerLabel,
         showTgPrompts: total > 1
@@ -2223,11 +2273,7 @@ export class TelegramBotEngine {
     }
 
     if (missedTurns > 0) {
-      const suggest = Math.min(missedTurns + 1, 10);
-      await this.sendHtml(
-        topic.topicId,
-        `ℹ️ 此對話在 IDLE 期間於主機端新增了 <b>${missedTurns}</b> 輪對話（如需回顧可輸入 <code>/sync ${suggest}</code>）。`
-      );
+      await this.sendHtml(topic.topicId, this.tr('bot.prompt.missedTurns', { count: missedTurns }));
     }
 
     try {
@@ -2256,10 +2302,10 @@ export class TelegramBotEngine {
       if (result && result.verified === false) {
         await this.sendHtml(
           topic.topicId,
-          `⚠️ 已嘗試送出至 IDE，但尚未偵測到對話進入執行狀態（<code>${escapeHtml(result.detail || 'unverified')}</code>）。\n請確認電腦端 Antigravity IDE 聊天面板是否開啟，或檢查 <code>daemon.log</code>。`
+          this.tr('bot.prompt.unverified', { detail: escapeHtml(result.detail || 'unverified') })
         );
       } else {
-        await this.upsertProgressMessage(topic.topicId, customAck || '⏳ 已送入 Antigravity IDE，等待 Agent 回覆...');
+        await this.upsertProgressMessage(topic.topicId, customAck || this.tr('bot.prompt.ack'));
       }
     } catch (err) {
       this.opts.logger.error('Failed to forward prompt to IDE', {
@@ -2269,7 +2315,7 @@ export class TelegramBotEngine {
       });
       await this.sendHtml(
         topic.topicId,
-        `❌ 無法送出訊息到 Antigravity IDE：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`
+        this.tr('bot.prompt.sendFail', { err: escapeHtml(err instanceof Error ? err.message : String(err)) })
       );
     }
   }
@@ -2277,14 +2323,14 @@ export class TelegramBotEngine {
   private async handleTopicDiff(topicId: number): Promise<void> {
     const topic = this.opts.state.getTopicById(topicId);
     if (!topic) {
-      await this.sendHtml(topicId, '此 Topic 尚未綁定任何 Antigravity 對話。');
+      await this.sendHtml(topicId, this.tr('bot.guard.topicUnbound'));
       return;
     }
 
     const workspacePath = this.resolveWorkspacePath(topic);
     const changes = extractLatestTurnChanges(topic.conversationId, workspacePath, topic.transcriptPath);
     if (changes.files.length === 0) {
-      await this.sendHtml(topicId, '✅ 本輪對話沒有對工作區檔案進行更動。');
+      await this.sendHtml(topicId, this.tr('bot.diff.noChanges'));
       return;
     }
 
@@ -2313,21 +2359,24 @@ export class TelegramBotEngine {
       changes.totalAdded > 0 ? `+${changes.totalAdded}` : '',
       changes.totalRemoved > 0 ? `-${changes.totalRemoved}` : ''
     ].filter(Boolean);
-    const header = `<b>📝 本輪更動</b>（${changes.files.length} files · <code>${totalParts.join(' ') || '+0'}</code>）`;
+    const header = this.tr('bot.diff.header', {
+      count: changes.files.length,
+      delta: totalParts.join(' ') || '+0'
+    });
     const summaryBlock = `<pre><code>${escapeHtml(fileLines.join('\n'))}</code></pre>`;
 
     const reviewedBadge = alreadyReviewed
       ? topic.lastReviewDecision === 'accepted'
-        ? '\n\n✅ <b>本輪更動已確認套用 (Accept All)</b>'
+        ? this.tr('bot.diff.acceptedBadge')
         : topic.lastReviewDecision === 'rejected'
-          ? '\n\n❌ <b>本輪更動已還原 (Reject All)</b>'
-          : '\n\n💻 <b>本輪更動已於電腦端處理完成</b>'
+          ? this.tr('bot.diff.rejectedBadge')
+          : this.tr('bot.diff.desktopBadge')
       : '';
 
     const kb = new InlineKeyboard();
     const hasDiffFile = Boolean(changes.cleanDiff.trim() || changes.unifiedDiff.trim());
     if (hasDiffFile) {
-      kb.text('📄 下載本輪 Diff 檔', `diff:file:${cardKey}`);
+      kb.text(this.tr('bot.diff.btnDownload'), `diff:file:${cardKey}`);
     }
     if (!alreadyReviewed) {
       if (hasDiffFile) kb.row();
@@ -2451,17 +2500,17 @@ export class TelegramBotEngine {
   private async handleDownloadReviewDiff(ctx: Context, cardKey: string): Promise<void> {
     const cached = this.reviewCardCache.get(cardKey);
     if (!cached) {
-      await ctx.answerCallbackQuery({ text: '此卡片快取已過期，請輸入 /diff 重新載入', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.diff.cacheExpired'), show_alert: true });
       return;
     }
 
     const content = cached.changes.cleanDiff.trim() || cached.changes.unifiedDiff.trim();
     if (!content) {
-      await ctx.answerCallbackQuery({ text: '本輪沒有可供下載的差異內容', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.diff.noDiffContent'), show_alert: true });
       return;
     }
 
-    await ctx.answerCallbackQuery({ text: '正在傳送 Diff 檔案...' });
+    await ctx.answerCallbackQuery({ text: this.tr('bot.diff.sendingToast') });
     const chatId = this.getConfiguredChatId();
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     await this.bot!.api.sendDocument(
@@ -2469,7 +2518,7 @@ export class TelegramBotEngine {
       new InputFile(Buffer.from(content + '\n', 'utf8'), `${cached.projectName}-${stamp}.diff`),
       {
         message_thread_id: cached.topicId,
-        caption: `📄 本輪程式更動 (${cached.changes.files.length} files)`
+        caption: this.tr('bot.diff.docCaption', { count: cached.changes.files.length })
       }
     );
   }
@@ -2483,13 +2532,13 @@ export class TelegramBotEngine {
     const threadId = ctx.callbackQuery?.message?.message_thread_id;
     const targetTopicId = cached?.topicId ?? threadId;
     if (!targetTopicId) {
-      await ctx.answerCallbackQuery({ text: '找不到對應的 Topic', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.diff.noTopic'), show_alert: true });
       return;
     }
 
     const topic = this.opts.state.getTopicById(targetTopicId);
     if (!topic) {
-      await ctx.answerCallbackQuery({ text: '此 Topic 尚未綁定對話', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.ia.noBinding'), show_alert: true });
       return;
     }
 
@@ -2503,8 +2552,10 @@ export class TelegramBotEngine {
       topic.lastReviewedTurnLine !== undefined &&
       topic.lastReviewedTurnLine === turnLine
     ) {
-      const label = topic.lastReviewDecision === 'accepted' ? '已確認套用' : '已還原';
-      await ctx.answerCallbackQuery({ text: `本輪更動已處理過（${label}），不重複執行` });
+      const label = this.tr(
+        topic.lastReviewDecision === 'accepted' ? 'bot.diff.alreadyAccepted' : 'bot.diff.alreadyRejected'
+      );
+      await ctx.answerCallbackQuery({ text: this.tr('bot.diff.alreadyHandled', { label }) });
       return;
     }
 
@@ -2518,7 +2569,7 @@ export class TelegramBotEngine {
     }
 
     await ctx.answerCallbackQuery({
-      text: action === 'accept' ? '✅ 已觸發 IDE Accept All' : '❌ 已觸發 IDE Reject All'
+      text: this.tr(action === 'accept' ? 'bot.diff.acceptToast' : 'bot.diff.rejectToast')
     });
 
     // Re-render full HTML card so <b> and <pre><code> formatting is 100% preserved!
@@ -2560,7 +2611,7 @@ export class TelegramBotEngine {
     if (runState !== 'RUN_STATE_RUNNING') {
       if (activeEntry && !activeEntry.resolved) {
         activeEntry.resolved = true;
-        activeEntry.resolvedLabel = '💻 <b>已於電腦端處理完成</b>';
+        activeEntry.resolvedLabel = this.tr('bot.ia.desktopDone');
         await this.updateInteractionCardMessage(activeEntry);
       }
       if (activeKey) {
@@ -2592,7 +2643,7 @@ export class TelegramBotEngine {
     if (!card) {
       if (activeEntry && !activeEntry.resolved) {
         activeEntry.resolved = true;
-        activeEntry.resolvedLabel = '💻 <b>已於電腦端處理完成</b>';
+        activeEntry.resolvedLabel = this.tr('bot.ia.desktopDone');
         await this.updateInteractionCardMessage(activeEntry);
       }
       if (activeKey) {
@@ -2619,7 +2670,7 @@ export class TelegramBotEngine {
     // Case 3: New card appeared (or stepped to next question)!
     if (activeEntry && !activeEntry.resolved) {
       activeEntry.resolved = true;
-      activeEntry.resolvedLabel = '✅ <b>已進入下一步</b>';
+      activeEntry.resolvedLabel = this.tr('bot.ia.nextStep');
       await this.updateInteractionCardMessage(activeEntry);
     }
 
@@ -2659,7 +2710,7 @@ export class TelegramBotEngine {
     // Ping with @username when Notify-Once is armed, but DO NOT consume it here —
     // keep Notify-Once armed until the turn finishes with its final assistant reply.
     if (this.opts.state.isNotifyOnceArmed(topic.topicId)) {
-      mentionPrefix = `${buildMentionHtml(cfg.telegramUsername, cfg.telegramUserId)} 🔔\n`;
+      mentionPrefix = `${buildMentionHtml(cfg.telegramUsername, cfg.telegramUserId, this.tr('mention.fallback'))} 🔔\n`;
     }
 
     const { html, kb } = this.renderInteractionCard(entry, mentionPrefix);
@@ -2676,10 +2727,10 @@ export class TelegramBotEngine {
     const { card } = entry;
     const title =
       card.kind === 'approval'
-        ? '🔐 <b>權限確認請求</b>'
+        ? this.tr('bot.ia.titleApproval')
         : card.kind === 'question'
-          ? `❓ <b>Agent 提問確認</b>${card.multiSelect ? '（可複選）' : ''}`
-          : '⚡ <b>等待確認操作</b>';
+          ? this.tr('bot.ia.titleQuestion', { multi: card.multiSelect ? this.tr('bot.ia.multiSuffix') : '' })
+          : this.tr('bot.ia.titleConfirm');
 
     const promptBlock = card.promptText
       ? `\n<blockquote>${escapeHtml(card.promptText)}</blockquote>`
@@ -2687,7 +2738,7 @@ export class TelegramBotEngine {
 
     const optionLines = card.options.map((opt) => {
       const checkedMark = card.multiSelect ? (entry.selectedIndices.includes(opt.index) ? '☑ ' : '⬜ ') : '';
-      const wiNote = opt.isWriteIn ? ' <i>(可附說明)</i>' : '';
+      const wiNote = opt.isWriteIn ? this.tr('bot.ia.writeInNote') : '';
       return `${checkedMark}<b>${escapeHtml(opt.badge)}.</b> ${escapeHtml(opt.label)}${wiNote}`;
     });
 
@@ -2713,7 +2764,10 @@ export class TelegramBotEngine {
         if (writeinOpt || card.hasSkip) {
           kb.row();
           if (writeinOpt) {
-            kb.text(`✍️ 選 ${writeinOpt.badge} 並附說明`, `ia:wi:${entry.cardKey}:${writeinOpt.index}`);
+            kb.text(
+              this.tr('bot.ia.btnWriteIn', { badge: writeinOpt.badge }),
+              `ia:wi:${entry.cardKey}:${writeinOpt.index}`
+            );
           }
           if (card.hasSkip) {
             kb.text('⏭️ Skip', `ia:skip:${entry.cardKey}`);
@@ -2736,7 +2790,7 @@ export class TelegramBotEngine {
       }
     } else {
       // Simple confirmation card (no option list)
-      kb.text(`✅ ${card.submitLabel || '確認'}`, `ia:sub:${entry.cardKey}`);
+      kb.text(`✅ ${card.submitLabel || this.tr('bot.ia.btnConfirmDefault')}`, `ia:sub:${entry.cardKey}`);
       if (card.hasSkip) {
         kb.text('⏭️ Skip', `ia:skip:${entry.cardKey}`);
       }
@@ -2768,15 +2822,15 @@ export class TelegramBotEngine {
 
     const entry = cardKey ? this.interactionCardCache.get(cardKey) : undefined;
     if (!entry) {
-      await ctx.answerCallbackQuery({ text: '此確認卡片已過期或已處理', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.ia.expired'), show_alert: true });
       return;
     }
 
     if (subAction === 'cancelwi') {
       this.pendingWriteInByTopic.delete(entry.topicId);
-      await ctx.answerCallbackQuery({ text: '已取消文字輸入' });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.ia.cancelWiToast') });
       try {
-        await ctx.editMessageText('已取消附加說明，仍可直接點上方原卡片按鈕。');
+        await ctx.editMessageText(this.tr('bot.ia.cancelWiMsg'));
       } catch {
         // ignore
       }
@@ -2784,13 +2838,13 @@ export class TelegramBotEngine {
     }
 
     if (entry.resolved) {
-      await ctx.answerCallbackQuery({ text: '此確認卡片已處理過，不重複操作' });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.ia.alreadyResolved') });
       return;
     }
 
     const topic = this.opts.state.getTopicById(entry.topicId);
     if (!topic) {
-      await ctx.answerCallbackQuery({ text: '找不到對應的綁定對話', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.ia.noBinding'), show_alert: true });
       return;
     }
 
@@ -2812,7 +2866,7 @@ export class TelegramBotEngine {
       const idx = Number(argStr);
       const opt = entry.card.options.find((o) => o.index === idx) ?? entry.card.options.find((o) => o.isWriteIn);
       if (!opt) {
-        await ctx.answerCallbackQuery({ text: '找不到可輸入的選項', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.ia.noWriteInOpt'), show_alert: true });
         return;
       }
       this.pendingWriteInByTopic.set(entry.topicId, {
@@ -2822,11 +2876,14 @@ export class TelegramBotEngine {
         label: opt.label,
         createdAt: Date.now()
       });
-      await ctx.answerCallbackQuery({ text: `請直接輸入要附給 Agent 的說明` });
-      const cancelKb = new InlineKeyboard().text('❌ 取消輸入', `ia:cancelwi:${entry.cardKey}`);
+      await ctx.answerCallbackQuery({ text: this.tr('bot.ia.writeInToast') });
+      const cancelKb = new InlineKeyboard().text(this.tr('bot.ia.btnCancelInput'), `ia:cancelwi:${entry.cardKey}`);
       await this.sendHtml(
         entry.topicId,
-        `✍️ 已選擇 <b>${escapeHtml(opt.badge)}. ${escapeHtml(opt.label)}</b>。\n請直接傳送要附給 Agent 的文字說明（5 分鐘內有效）：`,
+        this.tr('bot.ia.writeInPrompt', {
+          badge: escapeHtml(opt.badge),
+          label: escapeHtml(opt.label)
+        }),
         cancelKb
       );
       return;
@@ -2838,18 +2895,21 @@ export class TelegramBotEngine {
 
     if (subAction === 'skip') {
       rpcAction = { kind: 'skip' };
-      resolvedLabel = '⏭️ <b>已選擇跳過 (Skip)</b>';
-      toastText = '⏭️ 已觸發 Skip';
+      resolvedLabel = this.tr('bot.ia.skippedLabel');
+      toastText = this.tr('bot.ia.skippedToast');
     } else if (subAction === 'sel') {
       const idx = Number(argStr);
       const opt = entry.card.options.find((o) => o.index === idx);
       if (!opt) {
-        await ctx.answerCallbackQuery({ text: '選項不存在', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.ia.badOption'), show_alert: true });
         return;
       }
       rpcAction = { kind: 'select_and_submit', optionIndex: opt.index };
-      resolvedLabel = `✅ <b>已選擇：${escapeHtml(opt.badge)}. ${escapeHtml(opt.label)}</b>`;
-      toastText = `✅ 已送出選項 ${opt.badge}`;
+      resolvedLabel = this.tr('bot.ia.selectedLabel', {
+        badge: escapeHtml(opt.badge),
+        label: escapeHtml(opt.label)
+      });
+      toastText = this.tr('bot.ia.selectedToast', { badge: opt.badge });
     } else if (subAction === 'sub') {
       if (entry.card.multiSelect && entry.card.options.length > 0) {
         const chosenLabels = entry.card.options
@@ -2858,13 +2918,13 @@ export class TelegramBotEngine {
         rpcAction = { kind: 'toggle_multi_and_submit', optionIndices: [...entry.selectedIndices] };
         resolvedLabel =
           chosenLabels.length > 0
-            ? `✅ <b>已複選送出：</b>${escapeHtml(chosenLabels.join('、'))}`
-            : `✅ <b>已送出 (${escapeHtml(entry.card.submitLabel || 'Submit')})</b>`;
-        toastText = '✅ 已複選送出';
+            ? this.tr('bot.ia.multiLabel', { labels: escapeHtml(chosenLabels.join(', ')) })
+            : this.tr('bot.ia.subLabel', { label: escapeHtml(entry.card.submitLabel || 'Submit') });
+        toastText = this.tr('bot.ia.multiToast');
       } else {
         rpcAction = { kind: 'submit' };
-        resolvedLabel = `✅ <b>已確認 (${escapeHtml(entry.card.submitLabel || 'Submit')})</b>`;
-        toastText = '✅ 已確認送出';
+        resolvedLabel = this.tr('bot.ia.confirmLabel', { label: escapeHtml(entry.card.submitLabel || 'Submit') });
+        toastText = this.tr('bot.ia.confirmToast');
       }
     } else {
       return;
@@ -2879,7 +2939,9 @@ export class TelegramBotEngine {
 
     if (!res?.ok) {
       await ctx.answerCallbackQuery({
-        text: `操作失敗：${(res?.detail || 'IDE 互動元件已關閉').slice(0, 120)}`,
+        text: this.tr('bot.ia.respondFail', {
+          detail: (res?.detail || this.tr('bot.ia.closedFallback')).slice(0, 120)
+        }),
         show_alert: true
       });
       return;
@@ -2901,7 +2963,7 @@ export class TelegramBotEngine {
   ): Promise<void> {
     const entry = this.interactionCardCache.get(pending.cardKey);
     if (!entry || entry.resolved) {
-      await this.sendHtml(topic.topicId, '⚠️ 該確認卡片已經處理完畢或已關閉。');
+      await this.sendHtml(topic.topicId, this.tr('bot.ia.cardClosed'));
       return;
     }
 
@@ -2923,21 +2985,25 @@ export class TelegramBotEngine {
       if (!res?.ok) {
         await this.sendHtml(
           topic.topicId,
-          `❌ 送出說明失敗：<code>${escapeHtml(res?.detail || '未知錯誤')}</code>`
+          this.tr('bot.ia.writeInFail', { err: escapeHtml(res?.detail || this.tr('common.unknownError')) })
         );
         return;
       }
 
       entry.resolved = true;
       const preview = text.length > 120 ? text.slice(0, 117) + '...' : text;
-      entry.resolvedLabel = `✅ <b>已選擇：${escapeHtml(pending.badge)}. ${escapeHtml(pending.label)}</b>\n<i>附說明：${escapeHtml(preview)}</i>`;
+      entry.resolvedLabel = this.tr('bot.ia.writeInDoneLabel', {
+        badge: escapeHtml(pending.badge),
+        label: escapeHtml(pending.label),
+        preview: escapeHtml(preview)
+      });
       this.activeInteractionByTopic.delete(entry.topicId);
       await this.updateInteractionCardMessage(entry);
-      await this.upsertProgressMessage(topic.topicId, '⏳ 已送出回覆，等待 Agent 繼續...');
+      await this.upsertProgressMessage(topic.topicId, this.tr('bot.ia.writeInAck'));
     } catch (err) {
       await this.sendHtml(
         topic.topicId,
-        `❌ 送出說明失敗：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`
+        this.tr('bot.ia.writeInFail', { err: escapeHtml(err instanceof Error ? err.message : String(err)) })
       );
     }
   }
@@ -2961,11 +3027,10 @@ export class TelegramBotEngine {
       return `<b>${idx + 1}.</b> <b>${escapeHtml(m.displayName)}</b>${activeBadge}${effortSummary}`;
     });
 
-    const html =
-      `<b>🤖 切換模型（步驟 1/2：選擇模型）</b>\n` +
-      `目前模型：<code>${escapeHtml(session.currentModel || '未知')}</code>\n\n` +
-      `${lines.join('\n')}\n\n` +
-      `點擊下方編號選擇模型：`;
+    const html = this.tr('bot.model.step1', {
+      current: escapeHtml(session.currentModel || this.tr('common.unknown')),
+      lines: lines.join('\n')
+    });
 
     return { html, kb };
   }
@@ -2973,7 +3038,7 @@ export class TelegramBotEngine {
   private async handleModelCommand(topicId: number): Promise<void> {
     const topic = this.opts.state.getTopicById(topicId);
     if (!topic) {
-      await this.sendHtml(topicId, '此 Topic 尚未綁定任何 Antigravity 對話。');
+      await this.sendHtml(topicId, this.tr('bot.guard.topicUnbound'));
       return;
     }
 
@@ -2988,7 +3053,7 @@ export class TelegramBotEngine {
     } catch (err) {
       await this.sendHtml(
         topicId,
-        `❌ 無法讀取模型清單：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`
+        this.tr('bot.model.fetchFail', { err: escapeHtml(err instanceof Error ? err.message : String(err)) })
       );
       return;
     }
@@ -2996,7 +3061,9 @@ export class TelegramBotEngine {
     if (!res?.available || res.models.length === 0) {
       await this.sendHtml(
         topicId,
-        `⚠️ ${escapeHtml(res?.error || '無法取得可用模型清單（請確認已啟用 CDP 模式且聊天面板已開啟）')}`
+        this.tr('bot.model.unavailable', {
+          err: escapeHtml(res?.error || this.tr('bot.model.unavailableDefault'))
+        })
       );
       return;
     }
@@ -3027,7 +3094,7 @@ export class TelegramBotEngine {
     const sessionId = parts[2];
     const session = sessionId ? this.modelSessions.get(sessionId) : undefined;
     if (!session) {
-      await ctx.answerCallbackQuery({ text: '模型選單已過期，請重新輸入 /model', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.model.expired'), show_alert: true });
       return;
     }
 
@@ -3049,7 +3116,7 @@ export class TelegramBotEngine {
       const modelIdx = Number(parts[3]);
       const model = session.models[modelIdx];
       if (!model) {
-        await ctx.answerCallbackQuery({ text: '選項無效，請重新輸入 /model', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.model.invalidOpt'), show_alert: true });
         return;
       }
 
@@ -3062,14 +3129,14 @@ export class TelegramBotEngine {
             kb.row();
           }
         });
-        kb.row().text('⬅️ 返回模型清單', `mdl:back:${session.sessionId}`);
+        kb.row().text(this.tr('bot.model.btnBack'), `mdl:back:${session.sessionId}`);
 
-        const subTitle = model.subHeader ? escapeHtml(model.subHeader) : '思考程度';
-        const html =
-          `<b>🧠 切換模型（步驟 2/2：選擇${subTitle}）</b>\n` +
-          `已選模型：<b>${escapeHtml(model.displayName)}</b>\n` +
-          `目前使用：<code>${escapeHtml(session.currentModel || '未知')}</code>\n\n` +
-          `請點選支援的等級：`;
+        const subTitle = model.subHeader ? escapeHtml(model.subHeader) : this.tr('bot.model.effortDefault');
+        const html = this.tr('bot.model.step2', {
+          subTitle,
+          model: escapeHtml(model.displayName),
+          current: escapeHtml(session.currentModel || this.tr('common.unknown'))
+        });
 
         await ctx.answerCallbackQuery();
         await ctx.editMessageText(html, {
@@ -3088,13 +3155,16 @@ export class TelegramBotEngine {
       )) as ModelSelectResult | undefined;
 
       if (!selRes?.ok) {
-        await ctx.answerCallbackQuery({ text: `切換失敗：${selRes?.detail || '未知錯誤'}`, show_alert: true });
+        await ctx.answerCallbackQuery({
+          text: this.tr('bot.model.switchFail', { err: selRes?.detail || this.tr('common.unknownError') }),
+          show_alert: true
+        });
         return;
       }
       this.modelSessions.delete(session.sessionId);
       const finalName = selRes.currentModel || model.displayName;
-      await ctx.answerCallbackQuery({ text: `✅ 已切換為 ${finalName}` });
-      await ctx.editMessageText(`✅ <b>已切換模型為：</b><code>${escapeHtml(finalName)}</code>`, {
+      await ctx.answerCallbackQuery({ text: this.tr('bot.model.switchedToast', { name: finalName }) });
+      await ctx.editMessageText(this.tr('bot.model.switchedMsg', { name: escapeHtml(finalName) }), {
         parse_mode: 'HTML',
         reply_markup: undefined
       });
@@ -3107,7 +3177,7 @@ export class TelegramBotEngine {
       const model = session.models[modelIdx];
       const subOpt = model?.subOptions[subIdx];
       if (!model || !subOpt) {
-        await ctx.answerCallbackQuery({ text: '選項已過期，請重新輸入 /model', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.model.expired'), show_alert: true });
         return;
       }
 
@@ -3122,14 +3192,17 @@ export class TelegramBotEngine {
       )) as ModelSelectResult | undefined;
 
       if (!selRes?.ok) {
-        await ctx.answerCallbackQuery({ text: `切換失敗：${selRes?.detail || '未知錯誤'}`, show_alert: true });
+        await ctx.answerCallbackQuery({
+          text: this.tr('bot.model.switchFail', { err: selRes?.detail || this.tr('common.unknownError') }),
+          show_alert: true
+        });
         return;
       }
 
       this.modelSessions.delete(session.sessionId);
       const finalName = selRes.currentModel || `${model.displayName} ${subOpt.label}`;
-      await ctx.answerCallbackQuery({ text: `✅ 已切換為 ${finalName}` });
-      await ctx.editMessageText(`✅ <b>已切換模型為：</b><code>${escapeHtml(finalName)}</code>`, {
+      await ctx.answerCallbackQuery({ text: this.tr('bot.model.switchedToast', { name: finalName }) });
+      await ctx.editMessageText(this.tr('bot.model.switchedMsg', { name: escapeHtml(finalName) }), {
         parse_mode: 'HTML',
         reply_markup: undefined
       });
@@ -3160,18 +3233,22 @@ export class TelegramBotEngine {
     if (totalPages > 1) {
       kb.row();
       if (safePage > 0) {
-        kb.text('⬅️ 上一頁', `acmd:page:${session.sessionId}:${safePage - 1}`);
+        kb.text(this.tr('common.prevPage'), `acmd:page:${session.sessionId}:${safePage - 1}`);
       }
       if (safePage + 1 < totalPages) {
-        kb.text(`More ➡️ (${safePage + 2}/${totalPages})`, `acmd:page:${session.sessionId}:${safePage + 1}`);
+        kb.text(
+          this.tr('common.nextPage', { next: safePage + 2, total: totalPages }),
+          `acmd:page:${session.sessionId}:${safePage + 1}`
+        );
       }
     }
 
-    const html =
-      `<b>⚡ 選擇 Antigravity 原生 / 指令</b>\n` +
-      `<i>第 ${safePage + 1}/${totalPages} 頁（共 ${total} 個可用指令）</i>\n\n` +
-      `${lines.join('\n\n')}\n\n` +
-      `點選編號後，下一則傳送的訊息將自動套用該指令：`;
+    const html = this.tr('bot.acmd.pageHeader', {
+      page: safePage + 1,
+      totalPages,
+      total,
+      lines: lines.join('\n\n')
+    });
 
     return { html, kb };
   }
@@ -3179,7 +3256,7 @@ export class TelegramBotEngine {
   private async handleAgentCmdCommand(topicId: number): Promise<void> {
     const topic = this.opts.state.getTopicById(topicId);
     if (!topic) {
-      await this.sendHtml(topicId, '此 Topic 尚未綁定任何 Antigravity 對話。');
+      await this.sendHtml(topicId, this.tr('bot.guard.topicUnbound'));
       return;
     }
 
@@ -3194,7 +3271,7 @@ export class TelegramBotEngine {
     } catch (err) {
       await this.sendHtml(
         topicId,
-        `❌ 無法讀取原生 / 指令清單：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`
+        this.tr('bot.acmd.fetchFail', { err: escapeHtml(err instanceof Error ? err.message : String(err)) })
       );
       return;
     }
@@ -3202,7 +3279,9 @@ export class TelegramBotEngine {
     if (!res?.available || res.commands.length === 0) {
       await this.sendHtml(
         topicId,
-        `⚠️ ${escapeHtml(res?.error || '無法取得可用 / 指令清單（請確認已啟用 CDP 模式且輸入框為空）')}`
+        this.tr('bot.model.unavailable', {
+          err: escapeHtml(res?.error || this.tr('bot.acmd.unavailableDefault'))
+        })
       );
       return;
     }
@@ -3234,9 +3313,9 @@ export class TelegramBotEngine {
     if (subAction === 'cancel') {
       const topicId = Number(parts[2]);
       this.pendingAgentCmdByTopic.delete(topicId);
-      await ctx.answerCallbackQuery({ text: '已取消預備指令' });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.acmd.cancelToast') });
       try {
-        await ctx.editMessageText('❌ 已取消預備原生指令，後續訊息將正常送出。', {
+        await ctx.editMessageText(this.tr('bot.acmd.cancelMsg'), {
           parse_mode: 'HTML',
           reply_markup: undefined
         });
@@ -3251,13 +3330,13 @@ export class TelegramBotEngine {
       const pending = this.pendingAgentCmdByTopic.get(topicId);
       const topic = this.opts.state.getTopicById(topicId);
       if (!pending || !topic) {
-        await ctx.answerCallbackQuery({ text: '預備指令已過期或已執行', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.acmd.runExpired'), show_alert: true });
         return;
       }
       this.pendingAgentCmdByTopic.delete(topicId);
-      await ctx.answerCallbackQuery({ text: `正在執行 /${pending.commandName}...` });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.acmd.runningToast', { cmd: pending.commandName }) });
       try {
-        await ctx.editMessageText(`⚡ <b>已送出原生指令 <code>/${escapeHtml(pending.commandName)}</code></b>`, {
+        await ctx.editMessageText(this.tr('bot.acmd.sentNow', { cmd: escapeHtml(pending.commandName) }), {
           parse_mode: 'HTML',
           reply_markup: undefined
         });
@@ -3271,7 +3350,7 @@ export class TelegramBotEngine {
     const sessionId = parts[2];
     const session = sessionId ? this.slashCmdSessions.get(sessionId) : undefined;
     if (!session) {
-      await ctx.answerCallbackQuery({ text: '指令清單已過期，請重新輸入 /agent_cmd', show_alert: true });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.acmd.listExpired'), show_alert: true });
       return;
     }
 
@@ -3291,7 +3370,7 @@ export class TelegramBotEngine {
       const cmdIdx = Number(parts[3]);
       const cmd = session.commands[cmdIdx];
       if (!cmd) {
-        await ctx.answerCallbackQuery({ text: '指令無效，請重新輸入 /agent_cmd', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.acmd.invalidCmd'), show_alert: true });
         return;
       }
 
@@ -3302,16 +3381,17 @@ export class TelegramBotEngine {
       });
 
       const kb = new InlineKeyboard()
-        .text(`▶️ 不附文字直接執行 /${cmd.name}`, `acmd:runnow:${session.topicId}`)
+        .text(this.tr('bot.acmd.btnRunNow', { cmd: cmd.name }), `acmd:runnow:${session.topicId}`)
         .row()
-        .text('❌ 取消', `acmd:cancel:${session.topicId}`);
+        .text(this.tr('common.cancel'), `acmd:cancel:${session.topicId}`);
 
       const descLine = cmd.description ? `\n<i>${escapeHtml(cmd.description)}</i>` : '';
-      const html =
-        `⚡ <b>已預備原生指令 <code>/${escapeHtml(cmd.name)}</code></b>${descLine}\n\n` +
-        `請直接傳送下一則 Prompt（系統將自動在開頭套用 <code>/${escapeHtml(cmd.name)}</code>，5 分鐘內有效），或點擊下方按鈕立即執行／取消：`;
+      const html = this.tr('bot.acmd.armedMsg', {
+        cmd: escapeHtml(cmd.name),
+        desc: descLine
+      });
 
-      await ctx.answerCallbackQuery({ text: `已選擇 /${cmd.name}` });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.acmd.pickedToast', { cmd: cmd.name }) });
       await ctx.editMessageText(html, {
         parse_mode: 'HTML',
         link_preview_options: { is_disabled: true },
@@ -3346,10 +3426,7 @@ export class TelegramBotEngine {
     }
 
     if (missedTurns > 0) {
-      await this.sendHtml(
-        topic.topicId,
-        `ℹ️ 此對話在 IDLE 期間於主機端新增了 <b>${missedTurns}</b> 輪對話（如需回顧可輸入 <code>/sync</code>）。`
-      );
+      await this.sendHtml(topic.topicId, this.tr('bot.prompt.missedTurns', { count: missedTurns }));
     }
 
     try {
@@ -3381,13 +3458,13 @@ export class TelegramBotEngine {
       if (result && result.verified === false) {
         await this.sendHtml(
           topic.topicId,
-          `⚠️ 已嘗試送出 <code>/${escapeHtml(commandName)}</code>，但尚未偵測到對話進入執行狀態（<code>${escapeHtml(result.detail || 'unverified')}</code>）。`
+          this.tr('bot.acmd.unverified', {
+            cmd: escapeHtml(commandName),
+            detail: escapeHtml(result.detail || 'unverified')
+          })
         );
       } else {
-        await this.upsertProgressMessage(
-          topic.topicId,
-          `⚡ 已送出 /${commandName} 至 Antigravity IDE，等待 Agent 回覆...`
-        );
+        await this.upsertProgressMessage(topic.topicId, this.tr('bot.acmd.ack', { cmd: commandName }));
       }
     } catch (err) {
       this.opts.logger.error('Failed to forward slash command to IDE', {
@@ -3398,17 +3475,20 @@ export class TelegramBotEngine {
       });
       await this.sendHtml(
         topic.topicId,
-        `❌ 無法送出 <code>/${escapeHtml(commandName)}</code>：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`
+        this.tr('bot.acmd.sendFail', {
+          cmd: escapeHtml(commandName),
+          err: escapeHtml(err instanceof Error ? err.message : String(err))
+        })
       );
     }
   }
 
   private getRemoteModePromptText(mode: 'remote' | 'desktop'): string {
     if (mode === 'desktop') {
-      return DEFAULT_DESKTOP_MODE_PROMPT;
+      return this.tr('bot.rmode.defaultDesktop');
     }
     const custom = (this.opts.state.getConfig().remoteModePrompt || '').trim();
-    return custom || DEFAULT_REMOTE_MODE_PROMPT;
+    return custom || this.tr('bot.rmode.defaultRemote');
   }
 
   private async handleRemoteModeCommand(topicId: number): Promise<void> {
@@ -3417,18 +3497,18 @@ export class TelegramBotEngine {
 
     const hasCustom = Boolean((this.opts.state.getConfig().remoteModePrompt || '').trim());
     const kb = new InlineKeyboard()
-      .text('📱 告知進入遠端模式', `rmode:arm:remote:${topicId}`)
+      .text(this.tr('bot.rmode.btnRemote'), `rmode:arm:remote:${topicId}`)
       .row()
-      .text('💻 告知已回到電腦前', `rmode:arm:desktop:${topicId}`)
+      .text(this.tr('bot.rmode.btnDesktop'), `rmode:arm:desktop:${topicId}`)
       .row()
-      .text('👀 檢視目前遠端提示詞', `rmode:preview:${topicId}`)
-      .text('❌ 取消', `rmode:cancel:${topicId}`);
+      .text(this.tr('bot.rmode.btnPreview'), `rmode:preview:${topicId}`)
+      .text(this.tr('common.cancel'), `rmode:cancel:${topicId}`);
 
     await this.sendHtml(
       topicId,
-      `📡 <b>遠端操作模式提示詞</b>\n` +
-        `選擇後會自動附加在你下一則訊息開頭送給 Agent（也可以直接單獨送出）。\n` +
-        `• 遠端提示詞來源：<b>${hasCustom ? '自訂（VS Code 設定）' : '內建預設範本'}</b>`,
+      this.tr('bot.rmode.menu', {
+        source: this.tr(hasCustom ? 'bot.rmode.sourceCustom' : 'bot.rmode.sourceDefault')
+      }),
       kb
     );
   }
@@ -3442,9 +3522,9 @@ export class TelegramBotEngine {
       if (Number.isFinite(topicId)) {
         this.pendingRemoteNoteByTopic.delete(topicId);
       }
-      await ctx.answerCallbackQuery({ text: '已取消' });
+      await ctx.answerCallbackQuery({ text: this.tr('common.cancelled') });
       try {
-        await ctx.editMessageText('❌ 已取消遠端模式提示詞，後續訊息將正常送出。', {
+        await ctx.editMessageText(this.tr('bot.rmode.cancelledMsg'), {
           parse_mode: 'HTML',
           reply_markup: undefined
         });
@@ -3458,23 +3538,18 @@ export class TelegramBotEngine {
       const topicId = Number(parts[2]);
       const remoteText = this.getRemoteModePromptText('remote');
       const kb = new InlineKeyboard()
-        .text('📱 套用此遠端模式提示詞', `rmode:arm:remote:${topicId}`)
+        .text(this.tr('bot.rmode.btnApplyRemote'), `rmode:arm:remote:${topicId}`)
         .row()
-        .text('💻 改用「已回到電腦前」', `rmode:arm:desktop:${topicId}`)
+        .text(this.tr('bot.rmode.btnSwitchDesktop'), `rmode:arm:desktop:${topicId}`)
         .row()
-        .text('❌ 取消', `rmode:cancel:${topicId}`);
+        .text(this.tr('common.cancel'), `rmode:cancel:${topicId}`);
 
       await ctx.answerCallbackQuery();
-      await ctx.editMessageText(
-        `👀 <b>目前遠端模式提示詞內容</b>\n` +
-          `<blockquote>${escapeHtml(remoteText)}</blockquote>\n` +
-          `<i>（可在 IDE 設定 <code>agyTgRemote.remoteModePrompt</code> 自訂文案）</i>`,
-        {
-          parse_mode: 'HTML',
-          link_preview_options: { is_disabled: true },
-          reply_markup: kb
-        }
-      );
+      await ctx.editMessageText(this.tr('bot.rmode.previewMsg', { text: escapeHtml(remoteText) }), {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        reply_markup: kb
+      });
       return;
     }
 
@@ -3490,22 +3565,20 @@ export class TelegramBotEngine {
         createdAt: Date.now()
       });
 
-      const title = mode === 'remote' ? '📱 已預備「遠端模式」提示詞' : '💻 已預備「已回到電腦前」提示詞';
+      const title = this.tr(mode === 'remote' ? 'bot.rmode.armedRemoteTitle' : 'bot.rmode.armedDesktopTitle');
       const kb = new InlineKeyboard()
-        .text('▶️ 不附文字直接送出', `rmode:sendnow:${topicId}`)
+        .text(this.tr('bot.rmode.btnSendNow'), `rmode:sendnow:${topicId}`)
         .row()
-        .text('❌ 取消', `rmode:cancel:${topicId}`);
+        .text(this.tr('common.cancel'), `rmode:cancel:${topicId}`);
 
-      await ctx.answerCallbackQuery({ text: mode === 'remote' ? '已預備遠端模式提示詞' : '已預備回電腦提示詞' });
-      await ctx.editMessageText(
-        `<b>${title}</b>\n\n` +
-          `請直接傳送下一則訊息（系統會自動將提示詞加在開頭，5 分鐘內有效），或點下方按鈕直接送出／取消：`,
-        {
-          parse_mode: 'HTML',
-          link_preview_options: { is_disabled: true },
-          reply_markup: kb
-        }
-      );
+      await ctx.answerCallbackQuery({
+        text: this.tr(mode === 'remote' ? 'bot.rmode.armedRemoteToast' : 'bot.rmode.armedDesktopToast')
+      });
+      await ctx.editMessageText(this.tr('bot.rmode.armedBody', { title }), {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        reply_markup: kb
+      });
       return;
     }
 
@@ -3514,21 +3587,21 @@ export class TelegramBotEngine {
       const pending = this.pendingRemoteNoteByTopic.get(topicId);
       const topic = this.opts.state.getTopicById(topicId);
       if (!pending || !topic) {
-        await ctx.answerCallbackQuery({ text: '預備提示詞已過期或已送出', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.rmode.sendExpired'), show_alert: true });
         return;
       }
       this.pendingRemoteNoteByTopic.delete(topicId);
-      const label = pending.mode === 'remote' ? '📱 遠端模式提示詞' : '💻 已回到電腦前提示詞';
-      await ctx.answerCallbackQuery({ text: `正在送出${label}...` });
+      const label = this.tr(pending.mode === 'remote' ? 'bot.rmode.labelRemote' : 'bot.rmode.labelDesktop');
+      await ctx.answerCallbackQuery({ text: this.tr('bot.rmode.sendingToast', { label }) });
       try {
-        await ctx.editMessageText(`✅ <b>已送出${label}給 Agent</b>`, {
+        await ctx.editMessageText(this.tr('bot.rmode.sentNow', { label }), {
           parse_mode: 'HTML',
           reply_markup: undefined
         });
       } catch {
         // ignore
       }
-      await this.forwardUserPromptToIde(topic, pending.text, `📡 已送出${label}，等待 Agent 回覆...`);
+      await this.forwardUserPromptToIde(topic, pending.text, this.tr('bot.rmode.sendAck', { label }));
     }
   }
 
@@ -3538,14 +3611,11 @@ export class TelegramBotEngine {
 
     const workspacePath = this.resolveWorkspacePath(topic);
     if (await this.isConversationRunning(topic.conversationId, workspacePath)) {
-      await this.sendHtml(
-        topicId,
-        '⚠️ Agent 目前仍在執行中，無法執行 <code>/undo</code>。\n請先輸入 <code>/stop</code> 中斷任務後再重試。'
-      );
+      await this.sendHtml(topicId, this.tr('bot.undo.runningGuard'));
       return;
     }
 
-    const waitMsgId = await this.sendHtml(topicId, '⏳ 正在從 IDE 讀取可還原的 Checkpoint 清單...');
+    const waitMsgId = await this.sendHtml(topicId, this.tr('bot.undo.loading'));
 
     let res: UndoListResult | undefined;
     try {
@@ -3555,7 +3625,7 @@ export class TelegramBotEngine {
         { workspacePath, timeoutMs: 12_000 }
       )) as UndoListResult | undefined;
     } catch (err) {
-      const msg = `❌ 無法讀取還原點清單：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`;
+      const msg = this.tr('bot.undo.fetchFail', { err: escapeHtml(err instanceof Error ? err.message : String(err)) });
       if (waitMsgId && this.bot) {
         await this.bot.api
           .editMessageText(this.getConfiguredChatId(), waitMsgId, msg, { parse_mode: 'HTML' })
@@ -3567,7 +3637,9 @@ export class TelegramBotEngine {
     }
 
     if (!res?.available) {
-      const msg = `⚠️ ${escapeHtml(res?.error || '跨輪還原 (/undo) 需要啟用 CDP 模式（請於步驟 3 開啟 CDP）。')}`;
+      const msg = this.tr('bot.model.unavailable', {
+        err: escapeHtml(res?.error || this.tr('bot.undo.unavailableDefault'))
+      });
       if (waitMsgId && this.bot) {
         await this.bot.api
           .editMessageText(this.getConfiguredChatId(), waitMsgId, msg, { parse_mode: 'HTML' })
@@ -3579,7 +3651,7 @@ export class TelegramBotEngine {
     }
 
     if (!res.items || res.items.length === 0) {
-      const msg = 'ℹ️ 此對話目前沒有可還原的 Checkpoint。';
+      const msg = this.tr('bot.undo.empty');
       if (waitMsgId && this.bot) {
         await this.bot.api
           .editMessageText(this.getConfiguredChatId(), waitMsgId, msg, { parse_mode: 'HTML' })
@@ -3617,12 +3689,9 @@ export class TelegramBotEngine {
         kb.row();
       }
     }
-    kb.row().text('❌ 取消', `undo:dismiss:${sessionId}`);
+    kb.row().text(this.tr('common.cancel'), `undo:dismiss:${sessionId}`);
 
-    const html =
-      `<b>⏪ 選擇要還原的對話 Checkpoint</b>\n` +
-      `<i>（由最近往前排序；點選後會先預覽受影響檔案並提供二次確認，不會立刻還原）</i>\n\n` +
-      `${lines.join('\n\n')}`;
+    const html = this.tr('bot.undo.listHeader', { lines: lines.join('\n\n') });
 
     if (waitMsgId && this.bot) {
       try {
@@ -3646,9 +3715,9 @@ export class TelegramBotEngine {
     if (subAction === 'dismiss') {
       const sessionId = parts[2];
       if (sessionId) this.undoSessions.delete(sessionId);
-      await ctx.answerCallbackQuery({ text: '已取消' });
+      await ctx.answerCallbackQuery({ text: this.tr('common.cancelled') });
       try {
-        await ctx.editMessageText('❌ 已取消還原操作。', { parse_mode: 'HTML', reply_markup: undefined });
+        await ctx.editMessageText(this.tr('bot.undo.cancelledList'), { parse_mode: 'HTML', reply_markup: undefined });
       } catch {
         // ignore
       }
@@ -3658,9 +3727,9 @@ export class TelegramBotEngine {
     if (subAction === 'cancel') {
       const key = parts[2];
       if (key) this.undoConfirmCache.delete(key);
-      await ctx.answerCallbackQuery({ text: '已取消還原' });
+      await ctx.answerCallbackQuery({ text: this.tr('common.cancelled') });
       try {
-        await ctx.editMessageText('❌ 已取消還原操作（對話與檔案皆未變更）。', {
+        await ctx.editMessageText(this.tr('bot.undo.cancelledConfirm'), {
           parse_mode: 'HTML',
           reply_markup: undefined
         });
@@ -3676,24 +3745,24 @@ export class TelegramBotEngine {
       const session = sessionId ? this.undoSessions.get(sessionId) : undefined;
       const item = session?.items[itemIdx];
       if (!session || !item) {
-        await ctx.answerCallbackQuery({ text: '還原點清單已過期，請重新輸入 /undo', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.undo.listExpired'), show_alert: true });
         return;
       }
 
       const topic = this.opts.state.getTopicById(session.topicId);
       if (!topic) {
-        await ctx.answerCallbackQuery({ text: '此 Topic 尚未綁定對話', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.ia.noBinding'), show_alert: true });
         return;
       }
       const workspacePath = this.resolveWorkspacePath(topic);
       if (await this.isConversationRunning(topic.conversationId, workspacePath)) {
-        await ctx.answerCallbackQuery({ text: 'Agent 正在執行中，請先 /stop 再還原', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.undo.runningToast'), show_alert: true });
         return;
       }
 
-      await ctx.answerCallbackQuery({ text: '正在預覽受影響檔案...' });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.undo.previewToast') });
       try {
-        await ctx.editMessageText('⏳ 正在讀取此還原點受影響的檔案清單...', {
+        await ctx.editMessageText(this.tr('bot.undo.previewLoading'), {
           parse_mode: 'HTML',
           reply_markup: undefined
         });
@@ -3715,7 +3784,7 @@ export class TelegramBotEngine {
       } catch (err) {
         await ctx
           .editMessageText(
-            `❌ 無法預覽還原點：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`,
+            this.tr('bot.undo.previewFail', { err: escapeHtml(err instanceof Error ? err.message : String(err)) }),
             { parse_mode: 'HTML', reply_markup: undefined }
           )
           .catch(() => undefined);
@@ -3724,10 +3793,12 @@ export class TelegramBotEngine {
 
       if (!preview?.ok) {
         await ctx
-          .editMessageText(`⚠️ ${escapeHtml(preview?.error || '無法預覽該還原點，請重新輸入 /undo。')}`, {
-            parse_mode: 'HTML',
-            reply_markup: undefined
-          })
+          .editMessageText(
+            this.tr('bot.model.unavailable', {
+              err: escapeHtml(preview?.error || this.tr('bot.undo.previewFailDefault'))
+            }),
+            { parse_mode: 'HTML', reply_markup: undefined }
+          )
           .catch(() => undefined);
         return;
       }
@@ -3750,29 +3821,32 @@ export class TelegramBotEngine {
 
       const fileBlock =
         preview.affectedFiles.length > 0
-          ? `\n<b>受影響檔案 (${preview.affectedFiles.length})：</b>\n<pre><code>${escapeHtml(
-              preview.affectedFiles.slice(0, 15).join('\n') +
-                (preview.affectedFiles.length > 15 ? `\n... (+${preview.affectedFiles.length - 15} more)` : '')
-            )}</code></pre>`
-          : '\n<i>（此還原點之後無工作區檔案變更）</i>';
+          ? this.tr('bot.undo.affectedFiles', {
+              count: preview.affectedFiles.length,
+              files: escapeHtml(
+                preview.affectedFiles.slice(0, 15).join('\n') +
+                  (preview.affectedFiles.length > 15 ? `\n... (+${preview.affectedFiles.length - 15} more)` : '')
+              )
+            })
+          : this.tr('bot.undo.noFileChanges');
 
       const kb = new InlineKeyboard();
       if (preview.hasFileChanges) {
-        kb.text('⏪ 確認還原（對話＋檔案）', `undo:exec:${key}:files`)
+        kb.text(this.tr('bot.undo.btnExecFiles'), `undo:exec:${key}:files`)
           .row()
-          .text('💬 僅還原對話（保留檔案）', `undo:exec:${key}:chatonly`)
+          .text(this.tr('bot.undo.btnExecChatOnly'), `undo:exec:${key}:chatonly`)
           .row();
       } else {
-        kb.text('⏪ 確認還原到此點', `undo:exec:${key}:chatonly`).row();
+        kb.text(this.tr('bot.undo.btnExecSimple'), `undo:exec:${key}:chatonly`).row();
       }
-      kb.text('❌ 取消', `undo:cancel:${key}`);
+      kb.text(this.tr('common.cancel'), `undo:cancel:${key}`);
 
-      const timePart = item.timeLabel ? `（${escapeHtml(item.timeLabel)}）` : '';
-      const html =
-        `⚠️ <b>確認還原到此 Checkpoint？</b>\n` +
-        `• 目標訊息${timePart}：\n<blockquote>${escapeHtml(item.promptPreview)}</blockquote>` +
-        `${fileBlock}\n\n` +
-        `<i>此點之後的對話紀錄將被撤銷且無法復原（60 秒內有效）。</i>`;
+      const timePart = item.timeLabel ? ` (${escapeHtml(item.timeLabel)})` : '';
+      const html = this.tr('bot.undo.confirmCard', {
+        time: timePart,
+        preview: escapeHtml(item.promptPreview),
+        fileBlock
+      });
 
       await ctx
         .editMessageText(html, {
@@ -3789,15 +3863,15 @@ export class TelegramBotEngine {
       const mode = parts[3] === 'files' ? 'files' : 'chatonly';
       const entry = key ? this.undoConfirmCache.get(key) : undefined;
       if (!entry) {
-        await ctx.answerCallbackQuery({ text: '此還原確認已過期或已處理', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.undo.confirmExpired'), show_alert: true });
         return;
       }
 
       if (Date.now() - entry.createdAt > 60_000) {
         this.undoConfirmCache.delete(key);
-        await ctx.answerCallbackQuery({ text: '已超過 60 秒確認時限，請重新輸入 /undo', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.undo.timeoutToast'), show_alert: true });
         await ctx
-          .editMessageText('⌛ 還原確認已逾時取消，若仍需還原請重新輸入 <code>/undo</code>。', {
+          .editMessageText(this.tr('bot.undo.timeoutMsg'), {
             parse_mode: 'HTML',
             reply_markup: undefined
           })
@@ -3808,21 +3882,21 @@ export class TelegramBotEngine {
       const topic = this.opts.state.getTopicById(entry.topicId);
       if (!topic) {
         this.undoConfirmCache.delete(key);
-        await ctx.answerCallbackQuery({ text: '找不到對應 Topic', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.diff.noTopic'), show_alert: true });
         return;
       }
 
       const workspacePath = this.resolveWorkspacePath(topic);
       if (await this.isConversationRunning(topic.conversationId, workspacePath)) {
-        await ctx.answerCallbackQuery({ text: 'Agent 正在執行中，請先 /stop 再還原', show_alert: true });
+        await ctx.answerCallbackQuery({ text: this.tr('bot.undo.runningToast'), show_alert: true });
         return;
       }
 
       this.undoConfirmCache.delete(key);
       const revertFiles = mode === 'files';
-      await ctx.answerCallbackQuery({ text: '正在執行原生 Undo 還原...' });
+      await ctx.answerCallbackQuery({ text: this.tr('bot.undo.execToast') });
       await ctx
-        .editMessageText('⏳ 正在執行 Antigravity 原生還原，請稍候...', {
+        .editMessageText(this.tr('bot.undo.execLoading'), {
           parse_mode: 'HTML',
           reply_markup: undefined
         })
@@ -3843,7 +3917,7 @@ export class TelegramBotEngine {
       } catch (err) {
         await ctx
           .editMessageText(
-            `❌ 還原失敗：<code>${escapeHtml(err instanceof Error ? err.message : String(err))}</code>`,
+            this.tr('bot.undo.execFail', { err: escapeHtml(err instanceof Error ? err.message : String(err)) }),
             { parse_mode: 'HTML', reply_markup: undefined }
           )
           .catch(() => undefined);
@@ -3852,10 +3926,10 @@ export class TelegramBotEngine {
 
       if (!execRes?.ok) {
         await ctx
-          .editMessageText(`❌ 還原失敗：<code>${escapeHtml(execRes?.detail || '未知錯誤')}</code>`, {
-            parse_mode: 'HTML',
-            reply_markup: undefined
-          })
+          .editMessageText(
+            this.tr('bot.undo.execFail', { err: escapeHtml(execRes?.detail || this.tr('common.unknownError')) }),
+            { parse_mode: 'HTML', reply_markup: undefined }
+          )
           .catch(() => undefined);
         return;
       }
@@ -3872,19 +3946,15 @@ export class TelegramBotEngine {
 
       const modeLabel = entry.hasFileChanges
         ? revertFiles
-          ? '對話＋檔案變更已還原'
-          : '僅對話已還原（檔案變更保留）'
-        : '對話已還原';
+          ? this.tr('bot.undo.modeFiles')
+          : this.tr('bot.undo.modeChatOnly')
+        : this.tr('bot.undo.modeSimple');
 
       const fullRestoredPrompt = (execRes.restoredPromptText || entry.item.promptPreview || '').trim();
       const clearNote =
-        execRes.inputCleared === false
-          ? '（⚠️ 電腦端輸入框殘留草稿未能自動清空，發新訊息前請留意）'
-          : '並已自動清空電腦端輸入框，避免影響下則訊息';
+        execRes.inputCleared === false ? this.tr('bot.undo.clearedWarn') : this.tr('bot.undo.clearedOk');
 
-      const statusHeader =
-        `✅ <b>已完成還原（${modeLabel}）</b>\n` +
-        `<i>同步游標已重新對齊，${clearNote}。</i>`;
+      const statusHeader = this.tr('bot.undo.doneHeader', { mode: modeLabel, clearNote });
 
       if (!fullRestoredPrompt) {
         await ctx
@@ -3895,7 +3965,7 @@ export class TelegramBotEngine {
 
       const inlineBlock =
         `${statusHeader}\n\n` +
-        `📋 <b>被退回的完整原始訊息（點擊下方區塊即可直接複製微調重送）：</b>\n` +
+        `${this.tr('bot.undo.restoredCopyHint')}\n` +
         `<pre><code>${escapeHtml(fullRestoredPrompt)}</code></pre>`;
 
       if (inlineBlock.length <= TELEGRAM_SAFE_HTML_LIMIT) {
@@ -3909,10 +3979,10 @@ export class TelegramBotEngine {
       } else {
         // Long restored prompt: split cleanly into full copyable <pre><code> chunks so nothing is truncated
         await ctx
-          .editMessageText(
-            `${statusHeader}\n\n📋 <b>被退回的完整原始訊息較長，已完整拆段顯示於下方（點擊區塊即可直接複製微調重送）：</b>`,
-            { parse_mode: 'HTML', reply_markup: undefined }
-          )
+          .editMessageText(`${statusHeader}\n\n${this.tr('bot.undo.restoredLongHint')}`, {
+            parse_mode: 'HTML',
+            reply_markup: undefined
+          })
           .catch(() => undefined);
 
         const chunks: string[] = [];
@@ -3929,7 +3999,8 @@ export class TelegramBotEngine {
         }
 
         for (let i = 0; i < chunks.length; i++) {
-          const partLabel = chunks.length > 1 ? `📋 <b>原始訊息 (${i + 1}/${chunks.length})</b>\n` : '';
+          const partLabel =
+            chunks.length > 1 ? this.tr('bot.undo.restoredPart', { idx: i + 1, total: chunks.length }) : '';
           await this.sendHtml(topic.topicId, `${partLabel}<pre><code>${escapeHtml(chunks[i])}</code></pre>`);
         }
       }
@@ -4087,7 +4158,7 @@ export class TelegramBotEngine {
     let mentionPrefix = '';
 
     if (options?.consumeNotifyOnce && this.opts.state.consumeNotifyOnce(topicId)) {
-      mentionPrefix = `${buildMentionHtml(cfg.telegramUsername, cfg.telegramUserId)} 🔔\n`;
+      mentionPrefix = `${buildMentionHtml(cfg.telegramUsername, cfg.telegramUserId, this.tr('mention.fallback'))} 🔔\n`;
       this.opts.onStateChanged();
     }
 
@@ -4098,7 +4169,7 @@ export class TelegramBotEngine {
     if (fullHtml.length <= TELEGRAM_SAFE_HTML_LIMIT) {
       await this.sendHtml(topicId, fullHtml);
     } else {
-      const previewMd = rawMarkdown.slice(0, 1200).trimEnd() + '\n\n…（內容過長，完整版請見下方附件）';
+      const previewMd = rawMarkdown.slice(0, 1200).trimEnd() + this.tr('bot.reply.truncated');
       await this.sendHtml(topicId, `${header}${markdownToTelegramHtml(previewMd)}`);
 
       const chatId = this.getConfiguredChatId();
@@ -4108,7 +4179,7 @@ export class TelegramBotEngine {
         new InputFile(Buffer.from(rawMarkdown, 'utf8'), `reply-${stamp}.md`),
         {
           message_thread_id: topicId,
-          caption: '📄 Agent 完整回覆 (.md)'
+          caption: this.tr('bot.reply.docCaption')
         }
       );
     }

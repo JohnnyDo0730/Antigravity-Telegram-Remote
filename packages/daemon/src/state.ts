@@ -3,8 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   DEFAULT_DAEMON_CONFIG,
+  isLocaleSetting,
+  resolveLocale,
   type DaemonConfig,
+  type LocaleSetting,
   type ProjectMapping,
+  type SupportedLocale,
   type SyncMap,
   type TopicBinding
 } from '@agy-tg/shared';
@@ -74,10 +78,30 @@ export class StateManager {
     return { ...this.config };
   }
 
+  getEffectiveLocale(): SupportedLocale {
+    return resolveLocale(this.config.language, this.config.ideLanguage);
+  }
+
+  setLanguage(language: LocaleSetting, ideLanguage?: string): { language: LocaleSetting; effectiveLocale: SupportedLocale } {
+    const nextLang: LocaleSetting = isLocaleSetting(language) ? language : 'auto';
+    const patch: Partial<DaemonConfig> = { language: nextLang };
+    if (typeof ideLanguage === 'string' && ideLanguage.trim()) {
+      patch.ideLanguage = ideLanguage.trim();
+    }
+    this.updateConfig(patch);
+    return {
+      language: this.config.language,
+      effectiveLocale: this.getEffectiveLocale()
+    };
+  }
+
   updateConfig(patch: Partial<DaemonConfig>): DaemonConfig {
     const cleanPatch: Partial<DaemonConfig> = {};
     for (const [key, value] of Object.entries(patch)) {
       if (value !== undefined) {
+        if (key === 'language' && !isLocaleSetting(value)) {
+          continue;
+        }
         (cleanPatch as Record<string, unknown>)[key] = value;
       }
     }

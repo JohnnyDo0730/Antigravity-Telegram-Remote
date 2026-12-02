@@ -1,14 +1,18 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
-import type {
-  ClientToDaemonMessage,
-  ConfirmBindResult,
-  DaemonConfig,
-  DaemonMetadata,
-  DaemonStatusSnapshot,
-  DaemonToClientMessage,
-  TelegramTestResult
+import {
+  resolveLocale,
+  t,
+  type ClientToDaemonMessage,
+  type ConfirmBindResult,
+  type DaemonConfig,
+  type DaemonMetadata,
+  type DaemonStatusSnapshot,
+  type DaemonToClientMessage,
+  type LocaleSetting,
+  type SupportedLocale,
+  type TelegramTestResult
 } from '@agy-tg/shared';
 import { ensureDaemonRunning, getDaemonPaths, shutdownDaemon } from './daemon-launcher.js';
 import type { IdeBridge } from './ide-bridge.js';
@@ -28,6 +32,8 @@ export class DaemonClient extends EventEmitter {
       extensionPath: string;
       extensionVersion: string;
       getDaemonPort: () => number;
+      getIdeLanguage: () => string;
+      getFallbackLanguageSetting: () => LocaleSetting;
       getInitialConfigPatch: () => Promise<Partial<DaemonConfig>>;
       bridge: IdeBridge;
     }
@@ -37,6 +43,17 @@ export class DaemonClient extends EventEmitter {
 
   getLastStatus(): DaemonStatusSnapshot | null {
     return this.lastStatus;
+  }
+
+  getEffectiveLocale(): SupportedLocale {
+    if (this.lastStatus?.effectiveLocale) {
+      return this.lastStatus.effectiveLocale;
+    }
+    return resolveLocale(this.options.getFallbackLanguageSetting(), this.options.getIdeLanguage());
+  }
+
+  getLanguageSetting(): LocaleSetting {
+    return this.lastStatus?.language ?? this.options.getFallbackLanguageSetting();
   }
 
   isConnected(): boolean {
@@ -100,6 +117,11 @@ export class DaemonClient extends EventEmitter {
     this.sendMessage({ type: 'state:toggleServicePaused', value });
   }
 
+  setLanguage(language: LocaleSetting, ideLanguage?: string): void {
+    if (!this.isConnected()) return;
+    this.sendMessage({ type: 'state:setLanguage', language, ideLanguage });
+  }
+
   async stopAndDetachForCleanup(): Promise<void> {
     this.reconnectSuppressed = true;
     this.clearTimers();
@@ -120,7 +142,7 @@ export class DaemonClient extends EventEmitter {
       await this.connect();
     }
     if (!this.metadata) {
-      return { ok: false, error: 'Daemon 未啟動，無法測試連線' };
+      return { ok: false, error: t(this.getEffectiveLocale(), 'ext.client.daemonNotStartedTest') };
     }
     const res = await fetch(`http://127.0.0.1:${this.metadata.port}/telegram/test`, {
       method: 'POST',
@@ -139,7 +161,7 @@ export class DaemonClient extends EventEmitter {
       await this.connect();
     }
     if (!this.metadata) {
-      return { ok: false, error: 'Daemon 未啟動，無法完成綁定' };
+      return { ok: false, error: t(this.getEffectiveLocale(), 'ext.client.daemonNotStartedBind') };
     }
     const res = await fetch(`http://127.0.0.1:${this.metadata.port}/telegram/confirm-bind`, {
       method: 'POST',
@@ -162,7 +184,7 @@ export class DaemonClient extends EventEmitter {
       await this.connect();
     }
     if (!this.metadata) {
-      return { ok: false, error: 'Daemon 未啟動，無法安排重啟' };
+      return { ok: false, error: t(this.getEffectiveLocale(), 'ext.client.daemonNotStartedRelaunch') };
     }
     const res = await fetch(`http://127.0.0.1:${this.metadata.port}/ide/relaunch-cdp`, {
       method: 'POST',

@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
-import type {
-  InteractionRespondResult,
-  InteractionResponseAction,
-  PendingInteractionCard,
-  PendingInteractionOption
+import {
+  t,
+  type InteractionRespondResult,
+  type InteractionResponseAction,
+  type PendingInteractionCard,
+  type PendingInteractionOption,
+  type SupportedLocale
 } from '@agy-tg/shared';
 import { type CdpTarget, fetchRankedChatTargets, MiniCdpClient, sleep } from './cdp-client.js';
 
@@ -250,7 +252,8 @@ export async function respondInteraction(
   port: number,
   conversationId: string,
   action: InteractionResponseAction,
-  workspaceHint?: string
+  workspaceHint?: string,
+  locale: SupportedLocale = 'en'
 ): Promise<InteractionRespondResult> {
   if (!port || port <= 0 || !conversationId) {
     return { ok: false, detail: 'CDP port or conversationId missing' };
@@ -258,17 +261,17 @@ export async function respondInteraction(
 
   const targets = await fetchRankedChatTargets(port, { workspaceHint }).catch(() => []);
   if (targets.length === 0) {
-    return { ok: false, detail: '找不到對應視窗的 Antigravity 聊天介面' };
+    return { ok: false, detail: t(locale, 'cdp.approval.noChatUi') };
   }
 
   let activeTarget: CdpTarget | null = null;
-  for (const t of targets) {
-    if (!t.webSocketDebuggerUrl) continue;
+  for (const target of targets) {
+    if (!target.webSocketDebuggerUrl) continue;
     const probe = new MiniCdpClient();
     try {
-      await probe.connect(t.webSocketDebuggerUrl, 2000);
+      await probe.connect(target.webSocketDebuggerUrl, 2000);
       if (await probe.evalValue<unknown>(INSPECT_INTERACTION_EXPR)) {
-        activeTarget = t;
+        activeTarget = target;
         break;
       }
     } catch {
@@ -279,7 +282,7 @@ export async function respondInteraction(
   }
 
   if (!activeTarget?.webSocketDebuggerUrl) {
-    return { ok: false, detail: '確認卡片已關閉或不在目前視窗畫面中' };
+    return { ok: false, detail: t(locale, 'cdp.approval.cardClosed') };
   }
 
   const client = new MiniCdpClient();

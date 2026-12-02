@@ -1,4 +1,4 @@
-import type { SidebarConversationProject, SidebarProjectsResult } from '@agy-tg/shared';
+import { t, type SidebarConversationProject, type SidebarProjectsResult, type SupportedLocale } from '@agy-tg/shared';
 import { connectToChatIframe, sleep } from './cdp-client.js';
 
 const READ_SIDEBAR_PROJECTS_EXPR = `(() => {
@@ -49,13 +49,17 @@ export const name = 'cdp_sidebar_projects';
  * a pure read-only DOM query with zero UI flashing. If unmounted after a cold start, it briefly
  * toggles the sidebar open, reads the rows, and immediately closes it back.
  */
-export async function listSidebarProjects(port: number, workspaceHint?: string): Promise<SidebarProjectsResult> {
+export async function listSidebarProjects(
+  port: number,
+  workspaceHint?: string,
+  locale: SupportedLocale = 'en'
+): Promise<SidebarProjectsResult> {
   if (!port || port <= 0) {
-    return { available: false, items: [], error: 'CDP 未啟用' };
+    return { available: false, items: [], error: t(locale, 'cdp.disabled') };
   }
   const client = await connectToChatIframe(port, workspaceHint);
   if (!client) {
-    return { available: false, items: [], error: '找不到 Antigravity 聊天視窗' };
+    return { available: false, items: [], error: t(locale, 'cdp.noChatWindow') };
   }
 
   let toggledByUs = false;

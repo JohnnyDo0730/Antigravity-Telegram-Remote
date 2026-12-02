@@ -3,12 +3,15 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { URL } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type {
-  ClientToDaemonMessage,
-  ConfirmBindResult,
-  DaemonConfig,
-  DaemonStatusSnapshot,
-  IdeRpcMethod
+import {
+  isLocaleSetting,
+  type ClientToDaemonMessage,
+  type ConfirmBindResult,
+  type DaemonConfig,
+  type DaemonStatusSnapshot,
+  type IdeRpcMethod,
+  type LocaleSetting,
+  type SupportedLocale
 } from '@agy-tg/shared';
 import type { DaemonLogger } from './logger.js';
 import type { StateManager } from './state.js';
@@ -27,6 +30,7 @@ export interface DaemonServerOptions {
   onConfigUpdated?: () => void;
   onNotifyOnceChanged?: (enabled: boolean) => void;
   onServicePausedChanged?: (paused: boolean) => void;
+  onLanguageChanged?: (locale: SupportedLocale) => void;
   onShutdownRequested: () => void;
 }
 
@@ -118,6 +122,8 @@ export class DaemonServer {
       connectedWindows: this.opts.registry.getCount(),
       globalNotifyOnce: syncMap.globalNotifyOnce,
       servicePaused: Boolean(syncMap.servicePaused),
+      language: cfg.language,
+      effectiveLocale: this.opts.state.getEffectiveLocale(),
       activeTopics: this.opts.state.getActiveTopicCount(),
       totalTopics: this.opts.state.getTotalTopicCount(),
       telegramConfigured: this.opts.state.isTelegramConfigured(),
@@ -175,12 +181,28 @@ export class DaemonServer {
           this.broadcastStatus();
           break;
         }
-        case 'config:update':
+        case 'state:setLanguage': {
+          const prevLocale = this.opts.state.getEffectiveLocale();
+          const res = this.opts.state.setLanguage(msg.language, msg.ideLanguage);
+          this.opts.logger.info('Display language updated via WS', res);
+          if (res.effectiveLocale !== prevLocale) {
+            this.opts.onLanguageChanged?.(res.effectiveLocale);
+          }
+          this.broadcastStatus();
+          break;
+        }
+        case 'config:update': {
+          const prevLocale = this.opts.state.getEffectiveLocale();
           this.opts.state.updateConfig(msg.patch);
           this.opts.logger.info('Daemon config updated via WS', msg.patch as Record<string, unknown>);
           this.opts.onConfigUpdated?.();
+          const nextLocale = this.opts.state.getEffectiveLocale();
+          if (nextLocale !== prevLocale) {
+            this.opts.onLanguageChanged?.(nextLocale);
+          }
           this.broadcastStatus();
           break;
+        }
         case 'rpc:response':
           this.opts.registry.handleRpcResponse(msg);
           break;
@@ -242,16 +264,39 @@ export class DaemonServer {
       return;
     }
 
+    if (req.method === 'POST' && url.pathname === '/language') {
+      const body = (await this.readJsonBody(req)) as { language?: LocaleSetting; ideLanguage?: string };
+      if (!isLocaleSetting(body.language)) {
+        this.sendJson(res, 400, { ok: false, error: 'Invalid language setting' });
+        return;
+      }
+      const prevLocale = this.opts.state.getEffectiveLocale();
+      const updated = this.opts.state.setLanguage(body.language, body.ideLanguage);
+      if (updated.effectiveLocale !== prevLocale) {
+        this.opts.onLanguageChanged?.(updated.effectiveLocale);
+      }
+      this.broadcastStatus();
+      this.sendJson(res, 200, { ok: true, ...updated });
+      return;
+    }
+
     if (req.method === 'POST' && url.pathname === '/config') {
+      const prevLocale = this.opts.state.getEffectiveLocale();
       const body = (await this.readJsonBody(req)) as Partial<DaemonConfig>;
       const updated = this.opts.state.updateConfig(body);
       this.opts.onConfigUpdated?.();
+      const nextLocale = this.opts.state.getEffectiveLocale();
+      if (nextLocale !== prevLocale) {
+        this.opts.onLanguageChanged?.(nextLocale);
+      }
       this.broadcastStatus();
       this.sendJson(res, 200, {
         ok: true,
         telegramConfigured: this.opts.state.isTelegramConfigured(),
         activeTimeoutMinutes: updated.activeTimeoutMinutes,
-        daemonPort: updated.daemonPort
+        daemonPort: updated.daemonPort,
+        language: updated.language,
+        effectiveLocale: nextLocale
       });
       return;
     }
@@ -261,7 +306,8 @@ export class DaemonServer {
       const cfg = this.opts.state.getConfig();
       const result = await testTelegramConfig(
         body.botToken ?? cfg.telegramBotToken,
-        body.chatId ?? cfg.telegramChatId
+        body.chatId ?? cfg.telegramChatId,
+        this.opts.state.getEffectiveLocale()
       );
       if (result.botUsername) {
         this.cachedBotUsername = result.botUsername;

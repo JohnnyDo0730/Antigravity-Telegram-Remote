@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { t, type SupportedLocale } from '@agy-tg/shared';
 
 const execFileAsync = promisify(execFile);
 
@@ -315,7 +316,8 @@ async function createWindowsLnk(lnkPath: string, targetPath: string, args: strin
 
 export async function createCdpShortcuts(
   cdpPort: number,
-  placement: ShortcutPlacement
+  placement: ShortcutPlacement,
+  locale: SupportedLocale = 'en'
 ): Promise<ShortcutResult> {
   const execPath = resolveIdeExecPath();
   const createdPaths: string[] = [];
@@ -367,13 +369,13 @@ export async function createCdpShortcuts(
             return {
               ok: false,
               createdPaths,
-              error: '找不到桌面資料夾（已檢查 ~/.config/user-dirs.dirs、xdg-user-dir DESKTOP、~/Desktop 與 ~/桌面）'
+              error: t(locale, 'cdp.shortcut.noDesktop')
             };
           }
           return {
             ok: false,
             createdPaths,
-            error: `已建立選單捷徑（${createdPaths.join('、')}），但找不到系統桌面資料夾，請改選「應用程式選單」。`
+            error: t(locale, 'cdp.shortcut.menuOnlyNoDesktop', { paths: createdPaths.join(', ') })
           };
         }
 
@@ -388,7 +390,7 @@ export async function createCdpShortcuts(
 
       return createdPaths.length > 0
         ? { ok: true, createdPaths }
-        : { ok: false, createdPaths, error: '未建立任何捷徑檔案' };
+        : { ok: false, createdPaths, error: t(locale, 'cdp.shortcut.noneCreated') };
     }
 
     if (process.platform === 'win32') {
@@ -414,7 +416,7 @@ export async function createCdpShortcuts(
 
       return createdPaths.length > 0
         ? { ok: true, createdPaths }
-        : { ok: false, createdPaths, error: '未建立任何捷徑檔案' };
+        : { ok: false, createdPaths, error: t(locale, 'cdp.shortcut.noneCreated') };
     }
 
     if (process.platform === 'darwin') {

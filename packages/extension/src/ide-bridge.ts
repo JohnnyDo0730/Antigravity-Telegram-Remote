@@ -1,19 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import type {
-  ConversationRecord,
-  IdeRpcMethod,
-  InteractionRespondResult,
-  InteractionResponseAction,
-  ModelListResult,
-  ModelSelectResult,
-  PendingInteractionCard,
-  SidebarProjectsResult,
-  SlashCommandListResult,
-  UndoExecuteResult,
-  UndoListResult,
-  UndoPreviewResult
+import {
+  t,
+  type ConversationRecord,
+  type IdeRpcMethod,
+  type InteractionRespondResult,
+  type InteractionResponseAction,
+  type ModelListResult,
+  type ModelSelectResult,
+  type PendingInteractionCard,
+  type SidebarProjectsResult,
+  type SlashCommandListResult,
+  type SupportedLocale,
+  type UndoExecuteResult,
+  type UndoListResult,
+  type UndoPreviewResult
 } from '@agy-tg/shared';
 
 interface AntigravityExtensionExports {
@@ -42,53 +44,62 @@ interface OptionalCdpApprovalUi {
     port: number,
     conversationId: string,
     action: InteractionResponseAction,
-    workspaceHint?: string
+    workspaceHint?: string,
+    locale?: SupportedLocale
   ) => Promise<InteractionRespondResult>;
   inspectPendingReview?: (port: number, workspaceHint?: string) => Promise<boolean>;
 }
 
 interface OptionalCdpModelSelector {
   name: string;
-  listModels: (port: number, workspaceHint?: string) => Promise<ModelListResult>;
+  listModels: (port: number, workspaceHint?: string, locale?: SupportedLocale) => Promise<ModelListResult>;
   selectModel: (
     port: number,
     modelIndex: number,
     subOptionLabel: string | undefined,
-    workspaceHint?: string
+    workspaceHint?: string,
+    locale?: SupportedLocale
   ) => Promise<ModelSelectResult>;
 }
 
 interface OptionalCdpSlashCommands {
   name: string;
-  listSlashCommands: (port: number, workspaceHint?: string) => Promise<SlashCommandListResult>;
+  listSlashCommands: (port: number, workspaceHint?: string, locale?: SupportedLocale) => Promise<SlashCommandListResult>;
   injectSlashCommand: (
     port: number,
     commandName: string,
     promptText: string,
-    options?: { workspaceHint?: string; pressSend?: boolean }
+    options?: { workspaceHint?: string; pressSend?: boolean; locale?: SupportedLocale }
   ) => Promise<{ ok: boolean; chipSelected?: boolean; detail?: string }>;
 }
 
 interface OptionalCdpSidebarProjects {
   name: string;
-  listSidebarProjects: (port: number, workspaceHint?: string) => Promise<SidebarProjectsResult>;
+  listSidebarProjects: (port: number, workspaceHint?: string, locale?: SupportedLocale) => Promise<SidebarProjectsResult>;
 }
 
 interface OptionalCdpConversationUndo {
   name: string;
-  listUndoCheckpoints: (port: number, workspaceHint?: string, limit?: number) => Promise<UndoListResult>;
+  listUndoCheckpoints: (
+    port: number,
+    workspaceHint?: string,
+    limit?: number,
+    locale?: SupportedLocale
+  ) => Promise<UndoListResult>;
   previewUndoCheckpoint: (
     port: number,
     checkpointIndex: number,
     expectedPromptPreview: string,
-    workspaceHint?: string
+    workspaceHint?: string,
+    locale?: SupportedLocale
   ) => Promise<UndoPreviewResult>;
   executeUndoCheckpoint: (
     port: number,
     checkpointIndex: number,
     expectedPromptPreview: string,
     revertFiles: boolean,
-    workspaceHint?: string
+    workspaceHint?: string,
+    locale?: SupportedLocale
   ) => Promise<UndoExecuteResult>;
 }
 
@@ -111,6 +122,7 @@ export class IdeBridge {
     private readonly options: {
       extensionPath: string;
       getCdpPort: () => number;
+      getLocale: () => SupportedLocale;
     }
   ) {}
 
@@ -437,7 +449,7 @@ export class IdeBridge {
       const cdpPort = this.options.getCdpPort();
       const slashAdapter = cdpPort > 0 ? this.getOptionalSlashCommandsAdapter() : null;
       if (!slashAdapter) {
-        throw new Error('原生 / 指令需要啟用 CDP 模式（請於步驟 3 開啟 CDP）');
+        throw new Error(t(this.options.getLocale(), 'cdp.slashRequiresCdp'));
       }
 
       let beforeUpdateTime: string | undefined;
@@ -458,10 +470,11 @@ export class IdeBridge {
 
       const injected = await slashAdapter.injectSlashCommand(cdpPort, commandName, promptText, {
         workspaceHint,
-        pressSend: true
+        pressSend: true,
+        locale: this.options.getLocale()
       });
       if (!injected.ok) {
-        throw new Error(injected.detail || '無法注入原生斜線指令');
+        throw new Error(injected.detail || t(this.options.getLocale(), 'cdp.slashInjectFailed'));
       }
 
       const check1 = await this.waitForTurnStarted(conversationId, beforeUpdateTime, 1400);
@@ -611,14 +624,14 @@ export class IdeBridge {
         const cdpPort = this.options.getCdpPort();
         const adapter = cdpPort > 0 ? this.getOptionalApprovalUiAdapter() : null;
         if (!adapter || !conversationId || !action) {
-          return { ok: false, detail: 'CDP 互動模組未啟用或參數不完整' };
+          return { ok: false, detail: t(this.options.getLocale(), 'cdp.interactionMissing') };
         }
         return this.enqueueUiTask(async () => {
           await this.switchToConversation(conversationId, 450);
           const workspaceHint = this.getWorkspacePaths()[0]
             ? path.basename(this.getWorkspacePaths()[0])
             : undefined;
-          return adapter.respondInteraction(cdpPort, conversationId, action, workspaceHint);
+          return adapter.respondInteraction(cdpPort, conversationId, action, workspaceHint, this.options.getLocale());
         });
       }
       case 'ide:inspectPendingReview': {
@@ -644,7 +657,7 @@ export class IdeBridge {
         const cdpPort = this.options.getCdpPort();
         const modelAdapter = cdpPort > 0 ? this.getOptionalModelSelectorAdapter() : null;
         if (!modelAdapter) {
-          return { available: false, currentModel: '', models: [], error: '模型切換需要啟用 CDP 模式' };
+          return { available: false, currentModel: '', models: [], error: t(this.options.getLocale(), 'cdp.modelRequiresCdp') };
         }
         return this.enqueueUiTask(async () => {
           if (typeof params.conversationId === 'string' && params.conversationId) {
@@ -653,14 +666,14 @@ export class IdeBridge {
           const workspaceHint = this.getWorkspacePaths()[0]
             ? path.basename(this.getWorkspacePaths()[0])
             : undefined;
-          return modelAdapter.listModels(cdpPort, workspaceHint);
+          return modelAdapter.listModels(cdpPort, workspaceHint, this.options.getLocale());
         });
       }
       case 'ide:selectModel': {
         const cdpPort = this.options.getCdpPort();
         const modelAdapter = cdpPort > 0 ? this.getOptionalModelSelectorAdapter() : null;
         if (!modelAdapter) {
-          return { ok: false, detail: '模型切換需要啟用 CDP 模式' };
+          return { ok: false, detail: t(this.options.getLocale(), 'cdp.modelRequiresCdp') };
         }
         return this.enqueueUiTask(async () => {
           if (typeof params.conversationId === 'string' && params.conversationId) {
@@ -671,14 +684,14 @@ export class IdeBridge {
           const workspaceHint = this.getWorkspacePaths()[0]
             ? path.basename(this.getWorkspacePaths()[0])
             : undefined;
-          return modelAdapter.selectModel(cdpPort, modelIndex, subOptionLabel, workspaceHint);
+          return modelAdapter.selectModel(cdpPort, modelIndex, subOptionLabel, workspaceHint, this.options.getLocale());
         });
       }
       case 'ide:listSlashCommands': {
         const cdpPort = this.options.getCdpPort();
         const slashAdapter = cdpPort > 0 ? this.getOptionalSlashCommandsAdapter() : null;
         if (!slashAdapter) {
-          return { available: false, commands: [], error: '原生 / 指令列表需要啟用 CDP 模式' };
+          return { available: false, commands: [], error: t(this.options.getLocale(), 'cdp.slashListRequiresCdp') };
         }
         return this.enqueueUiTask(async () => {
           if (typeof params.conversationId === 'string' && params.conversationId) {
@@ -687,7 +700,7 @@ export class IdeBridge {
           const workspaceHint = this.getWorkspacePaths()[0]
             ? path.basename(this.getWorkspacePaths()[0])
             : undefined;
-          return slashAdapter.listSlashCommands(cdpPort, workspaceHint);
+          return slashAdapter.listSlashCommands(cdpPort, workspaceHint, this.options.getLocale());
         });
       }
       case 'ide:sendSlashCommand': {
@@ -709,14 +722,14 @@ export class IdeBridge {
           const workspaceHint = this.getWorkspacePaths()[0]
             ? path.basename(this.getWorkspacePaths()[0])
             : undefined;
-          return sidebarAdapter.listSidebarProjects(cdpPort, workspaceHint);
+          return sidebarAdapter.listSidebarProjects(cdpPort, workspaceHint, this.options.getLocale());
         });
       }
       case 'ide:listUndoCheckpoints': {
         const cdpPort = this.options.getCdpPort();
         const undoAdapter = cdpPort > 0 ? this.getOptionalConversationUndoAdapter() : null;
         if (!undoAdapter) {
-          return { available: false, items: [], error: '跨輪還原 (/undo) 需要啟用 CDP 模式' };
+          return { available: false, items: [], error: t(this.options.getLocale(), 'cdp.undoRequiresCdp') };
         }
         return this.enqueueUiTask(async () => {
           if (typeof params.conversationId === 'string' && params.conversationId) {
@@ -726,7 +739,7 @@ export class IdeBridge {
             ? path.basename(this.getWorkspacePaths()[0])
             : undefined;
           const limit = typeof params.limit === 'number' ? params.limit : 6;
-          return undoAdapter.listUndoCheckpoints(cdpPort, workspaceHint, limit);
+          return undoAdapter.listUndoCheckpoints(cdpPort, workspaceHint, limit, this.options.getLocale());
         });
       }
       case 'ide:previewUndoCheckpoint': {
@@ -738,7 +751,7 @@ export class IdeBridge {
             hasFileChanges: false,
             affectedFiles: [],
             summaryText: '',
-            error: '跨輪還原 (/undo) 需要啟用 CDP 模式'
+            error: t(this.options.getLocale(), 'cdp.undoRequiresCdp')
           };
         }
         return this.enqueueUiTask(async () => {
@@ -750,14 +763,20 @@ export class IdeBridge {
             : undefined;
           const checkpointIndex = Number(params.checkpointIndex);
           const expectedPromptPreview = String(params.expectedPromptPreview || '');
-          return undoAdapter.previewUndoCheckpoint(cdpPort, checkpointIndex, expectedPromptPreview, workspaceHint);
+          return undoAdapter.previewUndoCheckpoint(
+            cdpPort,
+            checkpointIndex,
+            expectedPromptPreview,
+            workspaceHint,
+            this.options.getLocale()
+          );
         });
       }
       case 'ide:executeUndoCheckpoint': {
         const cdpPort = this.options.getCdpPort();
         const undoAdapter = cdpPort > 0 ? this.getOptionalConversationUndoAdapter() : null;
         if (!undoAdapter) {
-          return { ok: false, detail: '跨輪還原 (/undo) 需要啟用 CDP 模式' };
+          return { ok: false, detail: t(this.options.getLocale(), 'cdp.undoRequiresCdp') };
         }
         return this.enqueueUiTask(async () => {
           if (typeof params.conversationId === 'string' && params.conversationId) {
@@ -774,7 +793,8 @@ export class IdeBridge {
             checkpointIndex,
             expectedPromptPreview,
             revertFiles,
-            workspaceHint
+            workspaceHint,
+            this.options.getLocale()
           );
         });
       }
