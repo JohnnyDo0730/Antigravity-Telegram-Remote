@@ -2,6 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  isAnyAbsolutePath,
+  isPathEqualOrInside,
+  isWindowsAbsolutePath,
+  normalizePathForCompare,
+  toPosixRelativePath
+} from './paths.js';
 
 export interface TranscriptUserEvent {
   kind: 'user';
@@ -359,10 +366,11 @@ export function extractLatestTurnChanges(
   const byFile = new Map<string, TurnFileChange>();
 
   const toDisplayPath = (absPath: string): string => {
-    if (workspacePath && (absPath === workspacePath || absPath.startsWith(workspacePath + path.sep))) {
-      return path.relative(workspacePath, absPath);
+    if (workspacePath) {
+      const rel = toPosixRelativePath(workspacePath, absPath);
+      if (rel) return rel;
     }
-    return path.basename(absPath);
+    return path.basename(absPath.replace(/\\/g, '/'));
   };
 
   for (let i = Math.max(0, lastUserIdx + 1); i < parsedLines.length; i++) {
@@ -375,18 +383,19 @@ export function extractLatestTurnChanges(
 
       if (name === 'edit_file' || name === 'replace_file_content') {
         const targetPath = unwrapArgString(args.Path || args.TargetFile);
-        if (!targetPath || targetPath.startsWith(homeGeminiDir)) continue;
+        if (!targetPath || isPathEqualOrInside(targetPath, homeGeminiDir)) continue;
         const target = unwrapArgString(args.Target || args.TargetContent);
         const replacement = unwrapArgString(args.Replacement || args.ReplacementContent);
         const { added, removed, hunk } = buildEditHunk(target, replacement);
 
-        const existing = byFile.get(targetPath);
+        const fileKey = normalizePathForCompare(targetPath);
+        const existing = byFile.get(fileKey);
         if (existing) {
           existing.addedLines += added;
           existing.removedLines += removed;
           existing.hunks.push(hunk);
         } else {
-          byFile.set(targetPath, {
+          byFile.set(fileKey, {
             filePath: targetPath,
             displayPath: toDisplayPath(targetPath),
             kind: 'edit',
@@ -397,7 +406,7 @@ export function extractLatestTurnChanges(
         }
       } else if (name === 'write_file' || name === 'write_to_file') {
         const targetPath = unwrapArgString(args.Path || args.TargetFile);
-        if (!targetPath || targetPath.startsWith(homeGeminiDir)) continue;
+        if (!targetPath || isPathEqualOrInside(targetPath, homeGeminiDir)) continue;
         const content = unwrapArgString(args.Content || args.CodeContent);
         const isAppend = args.Append === true || args.Append === 'true';
         const normalized = content.replace(/\r\n/g, '\n').replace(/\n$/, '');
@@ -405,12 +414,13 @@ export function extractLatestTurnChanges(
         const added = contentLines.length;
         const hunk = contentLines.map((l) => `+${l}`).join('\n');
 
-        const existing = byFile.get(targetPath);
+        const fileKey = normalizePathForCompare(targetPath);
+        const existing = byFile.get(fileKey);
         if (existing) {
           existing.addedLines += added;
           existing.hunks.push(hunk);
         } else {
-          byFile.set(targetPath, {
+          byFile.set(fileKey, {
             filePath: targetPath,
             displayPath: toDisplayPath(targetPath),
             kind: isAppend ? 'append' : 'write',
@@ -593,28 +603,68 @@ export function extractWorkspaceVotesFromTranscript(
   }
 
   const homeDir = homeDirOverride || os.homedir();
-  const escapedHome = homeDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const homePathRegex = new RegExp(`${escapedHome}/[^\\s"'\\\\<>)}\`]+`, 'g');
+  const homePattern = homeDir
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\\\\|\//g, '[\\\\/]');
+  const homePathRegex = new RegExp(`${homePattern}[\\\\/][^\\s"'<>)}\`]+`, 'gi');
+  const winDrivePathRegex = /\b[A-Za-z]:[\\/][^\s"'<>)}\`]+/g;
 
   // Sort known workspaces longest-first so nested workspaces match specifically
   const sortedKnown = knownWorkspaces
     .filter((w) => typeof w === 'string' && w.length > 0)
     .sort((a, b) => b.length - a.length);
 
+  const WINDOWS_SYSTEM_ROOTS = new Set([
+    'windows',
+    'program files',
+    'program files (x86)',
+    'programdata',
+    '$recycle.bin',
+    'system volume information',
+    'users'
+  ]);
+
+  const isIgnoredPath = (candidate: string): boolean => {
+    const relFromHome = toPosixRelativePath(homeDir, candidate);
+    if (relFromHome !== null) {
+      if (!relFromHome) return true;
+      const topSeg = relFromHome.split('/')[0];
+      if (!topSeg || topSeg.startsWith('.')) return true;
+      if (!homeDirOverride && process.platform === 'win32' && topSeg.toLowerCase() === 'appdata') {
+        return true;
+      }
+      return false;
+    }
+
+    // Allow Windows projects on non-home drives (e.g. D:\projects\...) while skipping OS system dirs
+    if (isWindowsAbsolutePath(candidate)) {
+      const normalized = candidate.replace(/\\/g, '/');
+      const segs = normalized.replace(/^[A-Za-z]:\/+/, '').split('/').filter(Boolean);
+      if (segs.length === 0) return true;
+      if (segs[0].startsWith('.') || WINDOWS_SYSTEM_ROOTS.has(segs[0].toLowerCase())) {
+        return true;
+      }
+      return false;
+    }
+
+    // On POSIX, ignore system paths outside $HOME (e.g. /usr, /etc, /tmp)
+    return true;
+  };
+
   const addVote = (candidatePath: string, weight: number): void => {
     const cleaned = candidatePath.trim().replace(/[.,;:!?]+$/, '');
-    if (!cleaned || !path.isAbsolute(cleaned)) return;
-    const relFromHome = path.relative(homeDir, cleaned);
-    if (relFromHome.startsWith('..') || !relFromHome || relFromHome.startsWith('.')) {
-      return;
-    }
+    if (!cleaned || !isAnyAbsolutePath(cleaned)) return;
 
     // 1. Real opened IDE/editor workspaces get 3x confidence multiplier over heuristic folder guessing
     for (const wp of sortedKnown) {
-      if (cleaned === wp || cleaned.startsWith(wp + path.sep)) {
+      if (isPathEqualOrInside(cleaned, wp)) {
         counts.set(wp, (counts.get(wp) ?? 0) + weight * 3);
         return;
       }
+    }
+
+    if (isIgnoredPath(cleaned)) {
+      return;
     }
 
     // 2. Otherwise infer project root from directory markers
@@ -642,11 +692,11 @@ export function extractWorkspaceVotesFromTranscript(
         const metaMatch = parsed.content.match(/<ADDITIONAL_METADATA>([\s\S]*?)<\/ADDITIONAL_METADATA>/);
         if (metaMatch) {
           const meta = metaMatch[1];
-          const activeMatch = meta.match(/^Active Document:\s*(\/[^\n(]+?)(?:\s*\(|$)/m);
+          const activeMatch = meta.match(/^Active Document:\s*((?:\/|[A-Za-z]:[\\/]|\\\\)[^\r\n(]+?)(?:\s*\(|$)/m);
           if (activeMatch?.[1]) {
             addVote(activeMatch[1].trim(), 8 * recencyMultiplier);
           }
-          const otherMatches = meta.matchAll(/^-\s*(\/[^\n(]+?)(?:\s*\(|$)/gm);
+          const otherMatches = meta.matchAll(/^-\s*((?:\/|[A-Za-z]:[\\/]|\\\\)[^\r\n(]+?)(?:\s*\(|$)/gm);
           for (const m of otherMatches) {
             if (m[1]) addVote(m[1].trim(), 4 * recencyMultiplier);
           }
@@ -673,11 +723,20 @@ export function extractWorkspaceVotesFromTranscript(
             if (cwd) addVote(cwd, 4 * recencyMultiplier);
             const cmd = unwrapArgString(args.CommandLine);
             if (cmd) {
-              homePathRegex.lastIndex = 0;
-              let m: RegExpExecArray | null;
-              while ((m = homePathRegex.exec(cmd)) !== null) {
-                addVote(m[0], 1 * recencyMultiplier);
-              }
+              const seenInCmd = new Set<string>();
+              const collectMatches = (re: RegExp): void => {
+                re.lastIndex = 0;
+                let m: RegExpExecArray | null;
+                while ((m = re.exec(cmd)) !== null) {
+                  const key = normalizePathForCompare(m[0]);
+                  if (!seenInCmd.has(key)) {
+                    seenInCmd.add(key);
+                    addVote(m[0], 1 * recencyMultiplier);
+                  }
+                }
+              };
+              collectMatches(homePathRegex);
+              collectMatches(winDrivePathRegex);
             }
           }
         }
@@ -806,9 +865,10 @@ function findProjectRoot(absPath: string, homeDir: string): string | null {
   }
 
   // Walk up looking for standard project root markers (nearest marker wins)
+  const normHome = normalizePathForCompare(homeDir);
   let probe = cur;
   for (let depth = 0; depth < 10; depth++) {
-    if (!probe || probe === homeDir || probe === path.dirname(probe)) break;
+    if (!probe || normalizePathForCompare(probe) === normHome || probe === path.dirname(probe)) break;
     try {
       if (PROJECT_ROOT_MARKERS.some((marker) => fs.existsSync(path.join(probe, marker)))) {
         return probe;
@@ -819,12 +879,19 @@ function findProjectRoot(absPath: string, homeDir: string): string | null {
     probe = path.dirname(probe);
   }
 
-  // Fallback when no marker exists: preserve up to 3 levels under $HOME before collapsing
-  const rel = path.relative(homeDir, cur);
+  // Fallback when no marker exists: preserve up to 3 levels under $HOME (or drive root on Windows)
+  const baseDir = isPathEqualOrInside(cur, homeDir)
+    ? homeDir
+    : isWindowsAbsolutePath(cur)
+      ? path.parse(cur).root
+      : null;
+  if (!baseDir) return null;
+
+  const rel = path.relative(baseDir, cur);
   const segs = rel.split(path.sep).filter(Boolean);
   for (const depth of [3, 2, 1]) {
     if (segs.length >= depth) {
-      const candidate = path.join(homeDir, ...segs.slice(0, depth));
+      const candidate = path.join(baseDir, ...segs.slice(0, depth));
       if (fs.existsSync(candidate)) return candidate;
     }
   }

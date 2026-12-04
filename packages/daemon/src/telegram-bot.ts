@@ -39,6 +39,7 @@ import {
   markdownToTelegramHtml
 } from './formatter.js';
 import type { DaemonLogger } from './logger.js';
+import { isPathEqualOrInside } from './paths.js';
 import type { StateManager } from './state.js';
 import {
   discoverEditorWorkspaces,
@@ -1090,11 +1091,7 @@ export class TelegramBotEngine {
   private isWorkspaceOpen(workspacePath?: string): boolean {
     if (!workspacePath) return true;
     for (const win of this.opts.registry.listInfo()) {
-      if (
-        win.workspacePaths.some(
-          (p) => workspacePath === p || workspacePath.startsWith(p + path.sep) || workspacePath.startsWith(p + '/')
-        )
-      ) {
+      if (win.workspacePaths.some((p) => isPathEqualOrInside(workspacePath, p))) {
         return true;
       }
     }
@@ -1187,31 +1184,50 @@ export class TelegramBotEngine {
     }
   }
 
-  private async fetchSidebarProjectMap(): Promise<Map<string, string>> {
-    const map = new Map<string, string>();
-    if (this.opts.registry.getCount() === 0) return map;
+  private async fetchSidebarProjectMap(): Promise<{
+    byConvId: Map<string, string>;
+    byProjectId: Map<string, { name: string; workspacePath?: string }>;
+  }> {
+    const byConvId = new Map<string, string>();
+    const byProjectId = new Map<string, { name: string; workspacePath?: string }>();
+    if (this.opts.registry.getCount() === 0) return { byConvId, byProjectId };
     try {
       const res = (await this.opts.registry.callWindowRpc(
         'ide:listSidebarProjects',
         {},
         { timeoutMs: 4000 }
       )) as SidebarProjectsResult | undefined;
-      if (res?.available && Array.isArray(res.items)) {
-        for (const item of res.items) {
-          if (item.conversationId && item.projectName) {
-            map.set(item.conversationId, item.projectName.trim());
+      if (res?.available) {
+        if (Array.isArray(res.items)) {
+          for (const item of res.items) {
+            if (item.conversationId && item.projectName) {
+              byConvId.set(item.conversationId, item.projectName.trim());
+            }
+          }
+        }
+        if (Array.isArray(res.projects)) {
+          for (const proj of res.projects) {
+            const pid = proj?.projectId?.trim();
+            const name = proj?.name?.trim();
+            if (pid && name) {
+              byProjectId.set(pid, {
+                name,
+                workspacePath: proj.workspacePath?.trim() || undefined
+              });
+            }
           }
         }
       }
     } catch {
       // Optional CDP sidebar adapter unavailable — gracefully fall back to heuristic consensus
     }
-    return map;
+    return { byConvId, byProjectId };
   }
 
   /**
    * Resolves `projectId -> { originalProjectName, workspacePath }` across all listed conversations.
-   * Priority 1: Authoritative project names read from Antigravity's own sidebar via CDP, matched
+   * Priority 0: Authoritative `projectId -> { name, workspacePath }` from IDE's `sidebarProjects` store via CDP.
+   * Priority 1: Authoritative project names read from legacy sidebar DOM rows via CDP, matched
    * against real editor workspaces (`storage.json` + open IDE windows).
    * Priority 2: Majority-vote transcript consensus fallback (when CDP is disabled or conversation
    * is not currently present in the sidebar).
@@ -1219,11 +1235,16 @@ export class TelegramBotEngine {
   private buildProjectConsensus(
     conversations: ConversationRecord[],
     allWorkspaces: string[],
-    sidebarByConvId?: Map<string, string>
+    sidebarData?: {
+      byConvId: Map<string, string>;
+      byProjectId: Map<string, { name: string; workspacePath?: string }>;
+    }
   ): Map<string, { workspacePath?: string; originalProjectName: string }> {
     const consensus = new Map<string, { workspacePath?: string; originalProjectName: string }>();
     const authoritativeNameByPid = new Map<string, string>();
     const convsByPid = new Map<string, ConversationRecord[]>();
+    const sidebarByConvId = sidebarData?.byConvId;
+    const sidebarByProjectId = sidebarData?.byProjectId;
 
     for (const conv of conversations) {
       const pid = conv.metadata?.projectId;
@@ -1252,8 +1273,27 @@ export class TelegramBotEngine {
       return bucket;
     };
 
-    // 1. Authoritative CDP sidebar project names
+    // 0. Authoritative CDP store project catalog (exact projectId -> name & workspacePath)
+    if (sidebarByProjectId && sidebarByProjectId.size > 0) {
+      for (const [pid, proj] of sidebarByProjectId.entries()) {
+        let workspacePath = proj.workspacePath;
+        if (!workspacePath) {
+          const exactMatches = allWorkspaces.filter((wp) => path.basename(wp) === proj.name);
+          if (exactMatches.length === 1) {
+            workspacePath = exactMatches[0];
+          } else {
+            const votes = collectVotesForProject(convsByPid.get(pid) ?? []);
+            workspacePath = resolveWorkspaceForProjectName(proj.name, allWorkspaces, votes);
+          }
+        }
+        consensus.set(pid, { workspacePath, originalProjectName: proj.name });
+        this.opts.state.upsertProject(pid, workspacePath || '', proj.name);
+      }
+    }
+
+    // 1. Authoritative CDP legacy sidebar DOM project names
     for (const [pid, exactName] of authoritativeNameByPid.entries()) {
+      if (consensus.has(pid)) continue;
       const exactMatches = allWorkspaces.filter((wp) => path.basename(wp) === exactName);
       let workspacePath: string | undefined;
       if (exactMatches.length === 1) {
@@ -1291,7 +1331,7 @@ export class TelegramBotEngine {
   private async refreshKnownProjectsFromIde(): Promise<void> {
     if (this.opts.registry.getCount() === 0) return;
     try {
-      const [listRes, sidebarByConvId] = await Promise.all([
+      const [listRes, sidebarData] = await Promise.all([
         this.opts.registry.callWindowRpc(
           'ide:listConversations',
           { pageSize: 100, includeArchived: false },
@@ -1300,9 +1340,12 @@ export class TelegramBotEngine {
         this.fetchSidebarProjectMap()
       ]);
       const conversations = listRes?.conversations ?? [];
-      if (conversations.length > 0) {
-        const allWorkspaces = this.getAllKnownWorkspacePaths();
-        this.buildProjectConsensus(conversations, allWorkspaces, sidebarByConvId);
+      if (conversations.length > 0 || sidebarData.byProjectId.size > 0) {
+        const sidebarWorkspaces = Array.from(sidebarData.byProjectId.values())
+          .map((p) => p.workspacePath)
+          .filter((wp): wp is string => Boolean(wp));
+        const allWorkspaces = Array.from(new Set([...this.getAllKnownWorkspacePaths(), ...sidebarWorkspaces]));
+        this.buildProjectConsensus(conversations, allWorkspaces, sidebarData);
       }
     } catch {
       // Best-effort refresh; fall back to cached sync_map projects
@@ -1458,9 +1501,12 @@ export class TelegramBotEngine {
   private async handlePullCommand(threadId: number | undefined, filter: string): Promise<void> {
     await this.pruneDeletedTopics();
     let listRes: { conversations?: ConversationRecord[] };
-    let sidebarByConvId: Map<string, string>;
+    let sidebarData: {
+      byConvId: Map<string, string>;
+      byProjectId: Map<string, { name: string; workspacePath?: string }>;
+    };
     try {
-      [listRes, sidebarByConvId] = await Promise.all([
+      [listRes, sidebarData] = await Promise.all([
         this.opts.registry.callWindowRpc('ide:listConversations', {
           pageSize: 100,
           includeArchived: false
@@ -1494,15 +1540,18 @@ export class TelegramBotEngine {
       return;
     }
 
-    const allWorkspaces = this.getAllKnownWorkspacePaths();
-    const projectConsensus = this.buildProjectConsensus(conversations, allWorkspaces, sidebarByConvId);
+    const sidebarWorkspaces = Array.from(sidebarData.byProjectId.values())
+      .map((p) => p.workspacePath)
+      .filter((wp): wp is string => Boolean(wp));
+    const allWorkspaces = Array.from(new Set([...this.getAllKnownWorkspacePaths(), ...sidebarWorkspaces]));
+    const projectConsensus = this.buildProjectConsensus(conversations, allWorkspaces, sidebarData);
 
     const items: PullItem[] = filtered
       .map((conv) => {
         const { projectName, originalProjectName, workspacePath } = this.resolveProjectInfo(
           conv,
           projectConsensus,
-          sidebarByConvId,
+          sidebarData.byConvId,
           allWorkspaces
         );
         const rawTitle = (conv.annotations?.title || conv.state?.summary || conv.id.slice(0, 8))

@@ -238,9 +238,16 @@ export interface SidebarConversationProject {
   projectName: string;
 }
 
+export interface SidebarProjectRecord {
+  projectId: string;
+  name: string;
+  workspacePath?: string;
+}
+
 export interface SidebarProjectsResult {
   available: boolean;
   items: SidebarConversationProject[];
+  projects?: SidebarProjectRecord[];
   error?: string;
 }
 

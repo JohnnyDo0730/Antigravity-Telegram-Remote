@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const TELEGRAM_SAFE_HTML_LIMIT = 3800;
 
@@ -257,11 +258,22 @@ export function extractLocalImagePaths(markdown: string): string[] {
   const found = new Set<string>();
   const exts = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 
-  // Match ![alt](/path/to/img.png) or (file:///path/to/img.png)
-  const regex = /\((?:file:\/\/)?(\/[^)\s]+)\)/g;
+  // Match ![alt](/path/to/img.png), ![alt](C:\path\img.png), or (file:///path/to/img.png)
+  const regex = /\(((?:file:\/\/[^\s)>]+)|(?:(?:\/|[A-Za-z]:[\\/])[^)\s>]+))\)/g;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(markdown)) !== null) {
-    const rawPath = decodeURIComponent(match[1]).replace(/#.*$/, '');
+    const token = match[1].replace(/#.*$/, '');
+    let rawPath: string;
+    try {
+      if (/^file:\/\//i.test(token)) {
+        rawPath = fileURLToPath(token);
+      } else {
+        rawPath = decodeURIComponent(token);
+      }
+    } catch {
+      continue;
+    }
+
     const ext = path.extname(rawPath).toLowerCase();
     if (!exts.has(ext)) continue;
     try {

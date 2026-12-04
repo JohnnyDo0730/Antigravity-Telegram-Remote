@@ -8,6 +8,7 @@ import type {
   RpcResponseMessage,
   WindowRegisterMessage
 } from '@agy-tg/shared';
+import { isPathEqualOrInside } from './paths.js';
 
 interface WindowEntry {
   windowId: string;
@@ -98,7 +99,7 @@ export class WindowRegistry extends EventEmitter {
   pickWindow(workspacePath?: string): WindowEntry | null {
     if (workspacePath) {
       for (const entry of this.windows.values()) {
-        if (entry.workspacePaths.some((p) => workspacePath === p || workspacePath.startsWith(p + '/'))) {
+        if (entry.workspacePaths.some((p) => isPathEqualOrInside(workspacePath, p))) {
           return entry;
         }
       }

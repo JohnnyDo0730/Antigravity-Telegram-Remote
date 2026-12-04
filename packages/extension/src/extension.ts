@@ -25,7 +25,7 @@ let client: DaemonClient | undefined;
 
 export function activate(context: vscode.ExtensionContext): void {
   const pkg = context.extension.packageJSON as { version?: string };
-  const extensionVersion = pkg.version || '0.6.1';
+  const extensionVersion = pkg.version || '0.7.1';
 
   const getFallbackLanguageSetting = (): LocaleSetting => {
     const raw = vscode.workspace.getConfiguration('agyTgRemote').get<string>('language', 'auto');

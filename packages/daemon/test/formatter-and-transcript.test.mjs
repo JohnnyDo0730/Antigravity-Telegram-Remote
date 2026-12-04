@@ -3,11 +3,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import {
   buildMentionHtml,
   buildTopicTitle,
+  extractLocalImagePaths,
   markdownToTelegramHtml
 } from '../dist/formatter.js';
+import {
+  isPathEqualOrInside,
+  toPosixRelativePath
+} from '../dist/paths.js';
 import {
   discoverEditorWorkspaces,
   extractLatestTurnChanges,
@@ -322,8 +328,8 @@ test('discoverEditorWorkspaces resolves exact parent workspace over nested git s
     JSON.stringify({
       profileAssociations: {
         workspaces: {
-          [`file://${finalProj}`]: '__default__profile__',
-          [`file://${fdpSwap}`]: '__default__profile__'
+          [pathToFileURL(finalProj).href]: '__default__profile__',
+          [pathToFileURL(fdpSwap).href]: '__default__profile__'
         }
       }
     }),
@@ -398,4 +404,39 @@ test('resolveWorkspaceForProjectName maps authoritative sidebar project names wi
   // Unknown project name never gets hijacked by an unrelated parent workspace in transcript votes
   const unrelatedVotes = new Map([['/home/user/02_grad/01_research', 50]]);
   assert.equal(resolveWorkspaceForProjectName('BrandNewProject', known, unrelatedVotes), undefined);
+});
+
+test('cross-platform path helpers handle Windows backslashes, drive casing, and POSIX paths', () => {
+  assert.equal(isPathEqualOrInside('D:\\Work\\App\\src\\index.ts', 'd:\\work\\app'), true);
+  assert.equal(isPathEqualOrInside('D:/Work/App/src/index.ts', 'D:\\Work\\App\\'), true);
+  assert.equal(isPathEqualOrInside('D:\\Work\\App2\\src\\index.ts', 'D:\\Work\\App'), false);
+  assert.equal(isPathEqualOrInside('/home/user/app/src/a.ts', '/home/user/app'), true);
+  assert.equal(isPathEqualOrInside('/home/user/app2/src/a.ts', '/home/user/app'), false);
+
+  assert.equal(toPosixRelativePath('d:\\Work\\App', 'D:\\Work\\App\\src\\App.ts'), 'src/App.ts');
+  assert.equal(toPosixRelativePath('/proj', '/proj/src/app.ts'), 'src/app.ts');
+  assert.equal(toPosixRelativePath('/proj', '/other/app.ts'), null);
+});
+
+test('extractLocalImagePaths resolves native paths and file:// URIs across platforms', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-tg-img-'));
+  const imgA = path.join(tmpDir, 'preview.png');
+  const imgB = path.join(tmpDir, 'chart.jpg');
+  fs.writeFileSync(imgA, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]));
+  fs.writeFileSync(imgB, Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+
+  try {
+    const md = [
+      `![a](${imgA})`,
+      `![b](${pathToFileURL(imgB).href})`,
+      '![missing](/does/not/exist.png)'
+    ].join('\n');
+
+    const extracted = extractLocalImagePaths(md);
+    assert.equal(extracted.length, 2);
+    assert.ok(extracted.some((p) => isPathEqualOrInside(p, imgA)));
+    assert.ok(extracted.some((p) => isPathEqualOrInside(p, imgB)));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
