@@ -18,6 +18,7 @@ PUBLISHER = pkg["publisher"]
 DISPLAY_NAME = pkg["displayName"]
 DESCRIPTION = pkg["description"]
 ICON_REL = (pkg.get("icon") or "").replace("\\", "/").lstrip("./")
+CATEGORIES = ",".join(pkg.get("categories") or ["Other"])
 OUT_VSIX = os.path.join(DIST_DIR, f"{NAME}-{VERSION}.vsix")
 
 REPO_URL = "https://github.com/JohnnyDo0730/Antigravity-Telegram-Remote"
@@ -70,7 +71,7 @@ VSIX_MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
     <Identity Language="en-US" Id="{NAME}" Version="{VERSION}" Publisher="{PUBLISHER}" />
     <DisplayName>{DISPLAY_NAME}</DisplayName>
     <Description xml:space="preserve">{DESCRIPTION}</Description>
-    <Categories>Other</Categories>{ICON_METADATA}{LICENSE_METADATA}
+    <Categories>{CATEGORIES}</Categories>{ICON_METADATA}{LICENSE_METADATA}
     <Properties>
       <Property Id="Microsoft.VisualStudio.Services.Links.Source" Value="{REPO_URL}" />
       <Property Id="Microsoft.VisualStudio.Services.Links.Getstarted" Value="{REPO_URL}#readme" />
