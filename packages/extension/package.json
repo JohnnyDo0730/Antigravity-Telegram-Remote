@@ -2,7 +2,7 @@
   "name": "antigravity-telegram-remote",
   "displayName": "Antigravity Telegram Remote",
   "description": "Remote control Antigravity IDE conversations via Telegram Supergroup Forum Topics.",
-  "version": "0.6.1",
+  "version": "0.7.1",
   "publisher": "johnnydo",
   "engines": {
     "vscode": "^1.85.0"

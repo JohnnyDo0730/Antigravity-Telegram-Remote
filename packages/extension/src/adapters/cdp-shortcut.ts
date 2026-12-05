@@ -204,15 +204,18 @@ async function resolveLinuxDesktopDir(): Promise<string | null> {
   return null;
 }
 
+let cachedWindowsDesktopDir: string | null = null;
+
 async function resolveWindowsDesktopDir(): Promise<string> {
   try {
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetFolderPath('Desktop')"],
-      { timeout: 5000 }
+      { timeout: 5000, windowsHide: true }
     );
     const dir = stdout.trim();
     if (dir && fs.existsSync(dir)) {
+      cachedWindowsDesktopDir = dir;
       return dir;
     }
   } catch {
@@ -222,11 +225,17 @@ async function resolveWindowsDesktopDir(): Promise<string> {
   const home = os.homedir();
   const candidates = [
     process.env.OneDrive ? path.join(process.env.OneDrive, 'Desktop') : '',
+    process.env.OneDrive ? path.join(process.env.OneDrive, '桌面') : '',
     path.join(home, 'OneDrive', 'Desktop'),
-    path.join(home, 'Desktop')
+    path.join(home, 'OneDrive', '桌面'),
+    path.join(home, 'Desktop'),
+    path.join(home, '桌面')
   ].filter(Boolean);
   for (const dir of candidates) {
-    if (fs.existsSync(dir)) return dir;
+    if (fs.existsSync(dir)) {
+      cachedWindowsDesktopDir = dir;
+      return dir;
+    }
   }
   return path.join(home, 'Desktop');
 }
@@ -260,8 +269,13 @@ function getManagedShortcutPaths(): string[] {
     const dirs = [
       path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
       path.join(home, 'Desktop'),
+      path.join(home, '桌面'),
       path.join(home, 'OneDrive', 'Desktop'),
-      ...(process.env.OneDrive ? [path.join(process.env.OneDrive, 'Desktop')] : [])
+      path.join(home, 'OneDrive', '桌面'),
+      ...(process.env.OneDrive
+        ? [path.join(process.env.OneDrive, 'Desktop'), path.join(process.env.OneDrive, '桌面')]
+        : []),
+      ...(cachedWindowsDesktopDir ? [cachedWindowsDesktopDir] : [])
     ];
     for (const dir of dirs) {
       for (const name of names) {
@@ -310,7 +324,8 @@ async function createWindowsLnk(lnkPath: string, targetPath: string, args: strin
   ].join('; ');
 
   await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
-    timeout: 10_000
+    timeout: 10_000,
+    windowsHide: true
   });
 }
 

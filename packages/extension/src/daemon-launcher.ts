@@ -125,6 +125,7 @@ export async function ensureDaemonRunning(options: {
       const child = spawn(process.execPath, [daemonScript], {
         detached: true,
         stdio: 'ignore',
+        windowsHide: true,
         env: {
           ...process.env,
           ELECTRON_RUN_AS_NODE: '1',

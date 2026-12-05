@@ -130,43 +130,43 @@
 
 | 類別 | 測試項目 | Linux (Ubuntu) | Windows | macOS | 備註 |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **核心基礎** | VSIX 安裝、單例 Daemon 自動啟動與多視窗共享 | ✅ | ⏳ | ⏳ | 關閉全部視窗後 12 秒自動退出 |
-| **核心基礎** | 步驟 1（Bot Token）與步驟 2（`/bind_lobby` 6 位碼綁定） | ✅ | ⏳ | ⏳ | `/whoami` 同步驗證通過 |
-| **核心基礎** | Status Bar 單一項目顯示與控制選單操作 | ✅ | ⏳ | ⏳ | Notify-Once 已收合至選單並保留高亮 |
-| **大廳管理** | `/link_topic` 列表、分頁、建立 Topic（含自動帶入最後 1 輪）與已刪 Topic 自動清理 | ✅ | ⏳ | ⏳ | 支援跨專案正確辨識工作區名稱 |
-| **大廳管理** | `/new_topic` 建立新對話並開 Topic | ✅ | ⏳ | ⏳ | 搭配 CDP 模式可直接接續對話 |
-| **大廳管理** | `/alias` 專案別名設定與 `[別名] 標題` 同步更名 | ✅ | ⏳ | ⏳ | 互動選擇與同步重新命名通過 |
-| **大廳管理** | `/list`、`/status`、`/help` | ✅ | ⏳ | ⏳ | |
-| **對話互動** | 遠端文字對話（舊對話 & `/new_topic` 新對話） | ✅ | ⏳ | ⏳ | CDP 模式冷啟動與新對話一次通過 |
-| **對話互動** | 跨 Workspace 未開啟警告與一鍵開新視窗 | ✅ | ⏳ | ⏳ | |
-| **對話互動** | 遠端傳送圖片（入站）與回傳圖片（出站） | ✅ | ⏳ | ⏳ | 入站圖片存於 `scratch/tg-media/` |
-| **對話互動** | 長回覆自動轉 `.md` 附件與 Markdown HTML 排版 | ✅ | ⏳ | ⏳ | 超過 3,800 字自動附檔 |
-| **對話互動** | `/sync [輪數]`（含主機端 Prompt 同步）、`/stop`、`/idle`（含未讀提示）、`/unlink_topic` | ✅ | ⏳ | ⏳ | v0.3.4 修正競態後全數通過 |
-| **通知機制** | `/notify` 與 IDE 雙向同步 + `@username` 穿透靜音提醒 | ✅ | ⏳ | ⏳ | |
-| **更動審核** | 本輪檔案 `+ / -` 摘要卡片自動推送與 `/diff` 查詢 | ✅ | ⏳ | ⏳ | 僅擷取本輪更動，無多餘 git `??` |
-| **更動審核** | `📄 下載本輪 Diff 檔` 按鈕 | ✅ | ⏳ | ⏳ | |
-| **更動審核** | `Accept All` / `Reject All` 遠端觸發與鎖定保留 HTML | ✅ | ⏳ | ⏳ | |
-| **CDP 快速設定** | 建立「應用程式選單 / 開始選單」獨立捷徑並啟動 | ✅ | ⏳ | ⏳ | 名稱 `Antigravity IDE (Agy-TGR)`，Linux Snap 啟動通過 |
-| **CDP 快速設定** | 建立「桌面」獨立捷徑並正常顯示運行中圖示 | ✅ | ⏳ | ⏳ | Linux 桌面啟動與運行中 Dock 圖示皆通過 |
-| **CDP 快速設定** | 步驟 3 一鍵移除獨立捷徑 | ✅ | ⏳ | ⏳ | |
-| **CDP 快速設定** | 步驟 3 一鍵以 CDP 模式重啟 IDE（保留工作區） | ✅ | ⏳ | ⏳ | Linux Snap 重啟名稱與圖示正常 |
-| **v0.4 互動審批** | 原生指令權限確認卡同步與遠端按鈕審批（含附理由拒絕與 Skip） | ✅ | ⏳ | ⏳ | v0.4.1 CDP 原生元件橋接實測通過 |
-| **v0.4 互動審批** | `ask_question` 單選／複選／自訂文字輸入卡片同步 | ✅ | ⏳ | ⏳ | v0.4.1 實測通過 |
-| **v0.4 互動審批** | 電腦端手動點擊後自動清除手機端待確認按鈕 | ✅ | ⏳ | ⏳ | v0.4.1 實測通過 |
-| **v0.4 互動審批** | `/delete_topic` 二次確認（永久刪除／封存／執行中保護／大廳留存紀錄） | ✅ | ⏳ | ⏳ | v0.4.2 實測通過 |
-| **v0.4 互動審批** | Markdown 表格自動轉換（窄表對齊 `<pre>`／寬表條列卡片） | ✅ | ⏳ | ⏳ | v0.4.7 實測通過 |
-| **v0.5 模型與指令** | `/model` 兩階段動態讀取與切換模型／思考程度 | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
-| **v0.5 模型與指令** | `/agent_cmd` 動態讀取原生 `/` 指令並觸發原生指令標籤（Slash Pill） | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
-| **v0.5 模型與指令** | `/remote_mode` 遠端／回電腦模式提示詞（含 `[用戶輸入]` 分隔與直接送出） | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
-| **v0.5 模型與指令** | 多對話切換保護（主動操作自動切回、UI 排程佇列與背景輪詢防誤判） | ✅ | ⏳ | ⏳ | v0.5.1 實測通過（Accept 橫條跟隨原生切換行為） |
-| **v0.5 生命週期與清理** | 手動暫停／恢復遠端同步服務（免重載 IDE，多視窗狀態同步） | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
-| **v0.5 生命週期與清理** | `SyncWatcher` 按需喚醒（全 IDLE 停表）與 `daemon.log` 5 MB 自動輪替 | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
-| **v0.5 生命週期與清理** | 一鍵徹底重置並清理本機資料與重新安裝驗證 | ✅ | ⏳ | ⏳ | v0.5.1 實測通過 |
-| **v0.5 精準專案對照** | `cdp-sidebar-projects.js` 直接讀取側欄原生專案名對應 `projectId` 與工作區路徑 | ✅ | ⏳ | ⏳ | v0.5.2 實測通過 |
-| **v0.5 跨輪還原** | `/undo` 選擇還原點、預覽受影響檔案、60 秒二次確認、清空 IDE 輸入框並回傳完整可複製原文 | ✅ | ⏳ | ⏳ | v0.5.5 實測通過 |
-| **v0.5 引導與提醒** | `setMyCommands` 群組 `chat` scope 同步、步驟 1/2 群組前置設定指引與 `/bind_lobby` 管理員權限檢查 | ✅ | ⏳ | ⏳ | v0.5.5 實測通過 |
-| **v0.5 引導與提醒** | `/link_topic`、`/sync`、`/new_topic` 提前提醒目標專案視窗未開啟（含 2 分鐘防重複冷卻） | ✅ | ⏳ | ⏳ | v0.5.5 實測通過 |
-| **v0.6 多語系 i18n** | 動態多語系（`auto` / `en` / `zh-TW` / `zh-CN`）、IDE 控制選單 ↔ Telegram `/lang` 雙向即時同步、`/remote_mode` 隨語系切換與 `package.nls*.json` | ✅ | ⏳ | ⏳ | v0.6.0 中英雙向實測通過；v0.6.1 新增 `zh-CN` |
+| **核心基礎** | VSIX 安裝、單例 Daemon 自動啟動與多視窗共享 | ✅ | ✅ | ⏳ | 關閉全部視窗後 12 秒自動退出 |
+| **核心基礎** | 步驟 1（Bot Token）與步驟 2（`/bind_lobby` 6 位碼綁定） | ✅ | ✅ | ⏳ | `/whoami` 同步驗證通過 |
+| **核心基礎** | Status Bar 單一項目顯示與控制選單操作 | ✅ | ✅ | ⏳ | Notify-Once 已收合至選單並保留高亮 |
+| **大廳管理** | `/link_topic` 列表、分頁、建立 Topic（含自動帶入最後 1 輪）與已刪 Topic 自動清理 | ✅ | ✅ | ⏳ | 支援跨專案正確辨識工作區名稱 |
+| **大廳管理** | `/new_topic` 建立新對話並開 Topic | ✅ | ✅ | ⏳ | 搭配 CDP 模式可直接接續對話 |
+| **大廳管理** | `/alias` 專案別名設定與 `[別名] 標題` 同步更名 | ✅ | ✅ | ⏳ | 互動選擇與同步重新命名通過 |
+| **大廳管理** | `/list`、`/status`、`/help` | ✅ | ✅ | ⏳ | |
+| **對話互動** | 遠端文字對話（舊對話 & `/new_topic` 新對話） | ✅ | ✅ | ⏳ | CDP 模式冷啟動與新對話一次通過 |
+| **對話互動** | 跨 Workspace 未開啟警告與一鍵開新視窗 | ✅ | ✅ | ⏳ | |
+| **對話互動** | 遠端傳送圖片（入站）與回傳圖片（出站） | ✅ | ✅ | ⏳ | 入站圖片存於 `scratch/tg-media/` |
+| **對話互動** | 長回覆自動轉 `.md` 附件與 Markdown HTML 排版 | ✅ | ✅ | ⏳ | 超過 3,800 字自動附檔 |
+| **對話互動** | `/sync [輪數]`（含主機端 Prompt 同步）、`/stop`、`/idle`（含未讀提示）、`/unlink_topic` | ✅ | ✅ | ⏳ | v0.3.4 修正競態後全數通過 |
+| **通知機制** | `/notify` 與 IDE 雙向同步 + `@username` 穿透靜音提醒 | ✅ | ✅ | ⏳ | |
+| **更動審核** | 本輪檔案 `+ / -` 摘要卡片自動推送與 `/diff` 查詢 | ✅ | ✅ | ⏳ | 僅擷取本輪更動，無多餘 git `??` |
+| **更動審核** | `📄 下載本輪 Diff 檔` 按鈕 | ✅ | ✅ | ⏳ | |
+| **更動審核** | `Accept All` / `Reject All` 遠端觸發與鎖定保留 HTML | ✅ | ✅ | ⏳ | |
+| **CDP 快速設定** | 建立「應用程式選單 / 開始選單」獨立捷徑並啟動 | ✅ | ✅ | ⏳ | 名稱 `Antigravity IDE (Agy-TGR)`，Linux Snap 與 Windows `.lnk` 啟動通過 |
+| **CDP 快速設定** | 建立「桌面」獨立捷徑並正常顯示運行中圖示 | ✅ | ✅ | ⏳ | Linux 桌面與 Windows 桌面捷徑皆通過 |
+| **CDP 快速設定** | 步驟 3 一鍵移除獨立捷徑 | ✅ | ✅ | ⏳ | |
+| **CDP 快速設定** | 步驟 3 一鍵以 CDP 模式重啟 IDE（保留工作區） | ✅ | ✅ | ⏳ | Linux Snap 與 Windows 重啟皆正常 |
+| **v0.4 互動審批** | 原生指令權限確認卡同步與遠端按鈕審批（含附理由拒絕與 Skip） | ✅ | ✅ | ⏳ | v0.4.1 CDP 原生元件橋接實測通過 |
+| **v0.4 互動審批** | `ask_question` 單選／複選／自訂文字輸入卡片同步 | ✅ | ✅ | ⏳ | v0.4.1 實測通過 |
+| **v0.4 互動審批** | 電腦端手動點擊後自動清除手機端待確認按鈕 | ✅ | ✅ | ⏳ | v0.4.1 實測通過 |
+| **v0.4 互動審批** | `/delete_topic` 二次確認（永久刪除／封存／執行中保護／大廳留存紀錄） | ✅ | ✅ | ⏳ | v0.4.2 實測通過 |
+| **v0.4 互動審批** | Markdown 表格自動轉換（窄表對齊 `<pre>`／寬表條列卡片） | ✅ | ✅ | ⏳ | v0.4.7 實測通過 |
+| **v0.5 模型與指令** | `/model` 兩階段動態讀取與切換模型／思考程度 | ✅ | ✅ | ⏳ | v0.5.1 實測通過 |
+| **v0.5 模型與指令** | `/agent_cmd` 動態讀取原生 `/` 指令並觸發原生指令標籤（Slash Pill） | ✅ | ✅ | ⏳ | v0.5.1 實測通過 |
+| **v0.5 模型與指令** | `/remote_mode` 遠端／回電腦模式提示詞（含 `[用戶輸入]` 分隔與直接送出） | ✅ | ✅ | ⏳ | v0.5.1 實測通過 |
+| **v0.5 模型與指令** | 多對話切換保護（主動操作自動切回、UI 排程佇列與背景輪詢防誤判） | ✅ | ✅ | ⏳ | v0.5.1 實測通過（Accept 橫條跟隨原生切換行為） |
+| **v0.5 生命週期與清理** | 手動暫停／恢復遠端同步服務（免重載 IDE，多視窗狀態同步） | ✅ | ✅ | ⏳ | v0.5.1 實測通過 |
+| **v0.5 生命週期與清理** | `SyncWatcher` 按需喚醒（全 IDLE 停表）與 `daemon.log` 5 MB 自動輪替 | ✅ | ✅ | ⏳ | v0.5.1 實測通過 |
+| **v0.5 生命週期與清理** | 一鍵徹底重置並清理本機資料與重新安裝驗證 | ✅ | ✅ | ⏳ | Linux v0.5.1、Windows v0.7.1 實測通過 |
+| **v0.5 精準專案對照** | `cdp-sidebar-projects.js` 直接讀取側欄原生專案名對應 `projectId` 與工作區路徑 | ✅ | ✅ | ⏳ | Linux v0.5.2 通過；v0.7.1 支援零閃爍讀取新版 CDP Redux `sidebarProjects` 完整 `projectId → 名稱 + 路徑`（Windows 實測通過） |
+| **v0.5 跨輪還原** | `/undo` 選擇還原點、預覽受影響檔案、60 秒二次確認、清空 IDE 輸入框並回傳完整可複製原文 | ✅ | ✅ | ⏳ | v0.5.5 實測通過 |
+| **v0.5 引導與提醒** | `setMyCommands` 群組 `chat` scope 同步、步驟 1/2 群組前置設定指引與 `/bind_lobby` 管理員權限檢查 | ✅ | ✅ | ⏳ | v0.5.5 實測通過 |
+| **v0.5 引導與提醒** | `/link_topic`、`/sync`、`/new_topic` 提前提醒目標專案視窗未開啟（含 2 分鐘防重複冷卻） | ✅ | ✅ | ⏳ | v0.5.5 實測通過 |
+| **v0.6 多語系 i18n** | 動態多語系（`auto` / `en` / `zh-TW` / `zh-CN`）、IDE 控制選單 ↔ Telegram `/lang` 雙向即時同步、`/remote_mode` 隨語系切換與 `package.nls*.json` | ✅ | ✅ | ⏳ | v0.6.0 中英雙向實測通過；v0.6.1 新增 `zh-CN` |
 
 ---
 
@@ -192,8 +192,9 @@ packages/
 ├── daemon/      # 本機單例 Daemon（grammy Bot、Transcript 解析、Diff 擷取、WS Hub）
 └── extension/   # Antigravity / VS Code 擴展（Status Bar、設定精靈、IDE Bridge、可選 CDP 模組）
 scripts/
-├── build.mjs       # esbuild 打包 extension.js、daemon.js 與 6 支選用 CDP 模組
-└── build-vsix.py   # 封裝為單一 .vsix 安裝檔
+├── build.mjs        # esbuild 打包 extension.js、daemon.js 與 6 支選用 CDP 模組
+├── build-vsix.py    # 封裝為單一 .vsix 安裝檔
+└── package-vsix.mjs # 跨平台呼叫 Python 3 執行打包（相容 Windows / Linux / macOS）
 ```
 
 ### 常用指令
@@ -216,8 +217,9 @@ npm run package:vsix
 - **v0.3.x（已完成・Linux 全數通過）**：CDP 遠端輸入模式（含多視窗 `parentId` + `conversationId` 鎖定）、跨平台非破壞性獨立捷徑（`Antigravity IDE (Agy-TGR)`）、一鍵 CDP 重啟、`/alias` 專案別名、`/link_topic` & `/new_topic` 指令對齊、回合制 `/sync` 與跨 Workspace 視窗提醒。
 - **v0.4.x（已完成・Linux 全數通過）**：透過可抽離的 CDP 模組（`cdp-approval-ui.js`）實作遠端權限審批、互動提問同步、本機 Accept 後自動清按鈕、即時中間進度文字轉發、`/delete_topic` 與 Markdown 表格自動轉換。
 - **v0.5.x（已完成・Linux 全數通過）**：新增 `cdp-model-selector.js`（`/model` 兩階段切換）、`cdp-slash-commands.js`（`/agent_cmd` 原生指令標籤）、`cdp-sidebar-projects.js`（側欄精準專案對照）、`cdp-conversation-undo.js`（`/undo` 跨輪還原＋預覽受影響檔案＋清空輸入框與回傳完整原文）、`/remote_mode`、多對話切換保護與 UI 排程佇列、手動暫停／恢復服務、反安裝前一鍵清理、按需啟動 `SyncWatcher`、`daemon.log` 5 MB 自動輪替、群組 `chat` scope 指令同步、步驟 1/2 群組設定指引與權限檢查，以及 `/link_topic`・`/sync`・`/new_topic` 提前提醒專案視窗未開啟。
-- **v0.6.x（已完成・Linux 實測通過）**：建立零依賴、編譯期型別安全、可擴展的共享 i18n 系統（`packages/shared/src/i18n/`）與 VS Code `package.nls*.json`，支援 `auto` / `en` / `zh-TW` / `zh-CN` 在 IDE 與 Telegram `/lang` 之間免重載雙向即時同步（包含 Bot 指令選單、`/remote_mode` 預設提示詞與所有 CDP 錯誤訊息）。
-- **跨平台完整實測**：於 Windows 與 macOS 實測捷徑建立、一鍵 CDP 重啟與完整遠端流程並補齊上方相容性矩陣。
+- **v0.6.x（已完成・Linux / Windows 實測通過）**：建立零依賴、編譯期型別安全、可擴展的共享 i18n 系統（`packages/shared/src/i18n/`）與 VS Code `package.nls*.json`，支援 `auto` / `en` / `zh-TW` / `zh-CN` 在 IDE 與 Telegram `/lang` 之間免重載雙向即時同步（包含 Bot 指令選單、`/remote_mode` 預設提示詞與所有 CDP 錯誤訊息）。
+- **v0.7.0 – v0.7.1（已完成・Windows 全數通過）**：補齊跨平台協作護欄（`.gitattributes` / `.editorconfig` 強制 LF）、統一 Windows 反斜線與磁碟代號大小寫路徑比對、修正跨磁碟槽（如 `D:\`）Transcript 工作區推斷與 `file:///C:/...` 圖片路徑擷取、新增 `package-vsix.mjs` 跨平台打包入口、為背景 Daemon 與 PowerShell `.lnk` 捷徑腳本加上 `windowsHide: true` 與檔案鎖定重試機制；**v0.7.1** 進一步升級 `cdp-sidebar-projects.js`，零閃爍直接讀取新版 Antigravity 聊天 `iframe` 內的 Redux `sidebarProjects` / `richProjectsProvider` 權威 `projectId → 名稱 + 完整磁碟路徑` 對照（即使側欄收合或關閉副標題／分組亦能精準取得），同時向下相容舊版側欄 DOM 文字與 Transcript 多數決降級策略，Windows 全套 37 項實測通過。
+- **跨平台完整實測**：於 macOS 完成捷徑建立、一鍵 CDP 重啟與完整遠端流程驗證。
 - **未來改進方向**：
   - **在未聊過天的工作區或新建空白專案資料夾中直接開啟新對話**（整合 `storage.json` 與新視窗建立初始對話）。
   - **Daemon 自動熱替換與 Port 變更自動重啟**：同版號重裝 `.vsix` 時透過 `buildHash` 自動替換舊 Daemon、修改 `agyTgRemote.daemonPort` 時自動重啟 Daemon 切換埠號（目前需手動點「重啟本機單例 Daemon」）。

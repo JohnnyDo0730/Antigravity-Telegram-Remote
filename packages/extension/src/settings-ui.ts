@@ -654,7 +654,7 @@ export async function runResetLocalData(
       // 5. Remove ~/.antigravity-tg-remote/ directory
       try {
         if (fs.existsSync(homeDir)) {
-          fs.rmSync(homeDir, { recursive: true, force: true });
+          fs.rmSync(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
           results.push(t(locale, 'ext.reset.stepDir'));
         }
       } catch (err) {

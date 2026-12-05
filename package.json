@@ -1,6 +1,6 @@
 {
   "name": "antigravity-telegram-remote",
-  "version": "0.6.1",
+  "version": "0.7.1",
   "private": true,
   "workspaces": [
     "packages/*"
@@ -8,8 +8,8 @@
   "scripts": {
     "typecheck": "tsc -b packages/shared packages/daemon packages/extension",
     "build": "node scripts/build.mjs",
-    "test": "node --test packages/daemon/test/*.test.mjs",
-    "package:vsix": "npm run build && python3 scripts/build-vsix.py"
+    "test": "node --test \"packages/daemon/test/*.test.mjs\"",
+    "package:vsix": "npm run build && node scripts/package-vsix.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
