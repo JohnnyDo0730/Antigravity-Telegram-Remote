@@ -97,25 +97,23 @@ export const en = {
   'ext.lang.switched': '🌐 Display language updated to: {label} (IDE & Telegram synced).',
 
   // Extension: Setup Guide & Step 1 / 2 / 3
-  'ext.guide.title': 'Telegram Group & Bot Setup Guide (4 Steps)',
+  'ext.guide.title': 'Telegram Group & Bot Setup Guide (3 Steps)',
   'ext.guide.botFallback': 'your Bot',
   'ext.guide.detail':
-    '1. Disable Group Privacy in @BotFather:\n' +
-    '   Send /setprivacy → select {botRef} → choose Disable (otherwise the Bot cannot read regular messages in Topics).\n\n' +
-    '2. Create a private Telegram group and enable "Topics":\n' +
+    '1. Create a private Telegram group and enable "Topics":\n' +
     '   Group Settings → Enable Topics (recommended: mute the group and use /notify when you want an alert).\n\n' +
-    '3. Add {botRef} to the group and promote it to Admin:\n' +
-    '   Enable at least "Manage Topics" so the Bot can create, rename, and delete conversation Topics.\n\n' +
-    '4. Open the Topic you want as your #Control Lobby (e.g. General or a dedicated Topic):\n' +
+    '2. Add {botRef} to the group and promote it to Admin:\n' +
+    '   Enable at least "Manage Topics" so the Bot can create, rename, and delete Topics (Admin status automatically allows reading regular messages — no @BotFather /setprivacy change needed).\n\n' +
+    '3. Open the Topic you want as your #Control Lobby (e.g. General or a dedicated Topic):\n' +
     '   Send /bind_lobby to get a 6-digit code, then return to IDE → Step 2 to verify!',
 
   'ext.step1.title': 'Step 1/3: Set Telegram Bot Token',
   'ext.step1.promptExisting': 'Enter a new Bot Token (leave empty and press Enter to keep current token)',
-  'ext.step1.promptNew': 'Enter Bot Token from @BotFather (ensure /setprivacy is disabled and Topics enabled)',
+  'ext.step1.promptNew': 'Enter Bot Token from @BotFather (enable Topics in your group and promote the Bot to Admin)',
   'ext.step1.emptyWarn': 'No Bot Token entered.',
   'ext.step1.progress': 'Verifying Bot Token and starting Bot...',
   'ext.step1.success':
-    '✅ Bot @{username} is online! Make sure Topics are enabled, the Bot is an Admin (Manage Topics), and @BotFather /setprivacy is Disabled, then run /bind_lobby in your Lobby and click Step 2.',
+    '✅ Bot @{username} is online! Make sure Topics are enabled and the Bot is an Admin (Manage Topics), then run /bind_lobby in your Lobby and click Step 2.',
   'ext.step1.btnGuide': 'View Group Setup Guide',
   'ext.step1.fail': '❌ Bot Token verification failed: {err}',
 
@@ -127,7 +125,7 @@ export const en = {
   'ext.step2.optCodePending': '🟢 Pending verification code detected',
   'ext.step2.optCodeHint': 'Run /bind_lobby in your Telegram Lobby first',
   'ext.step2.optGuideLabel': '$(book) View Telegram Group & Bot Setup Guide',
-  'ext.step2.optGuideDesc': 'Enable Topics, promote Bot to Admin (Manage Topics), disable /setprivacy',
+  'ext.step2.optGuideDesc': 'Enable Topics, promote Bot to Admin (Manage Topics), bind #Control Lobby',
   'ext.step2.optManualLabel': '$(edit) Enter Chat ID / Username / User ID manually',
   'ext.step2.optManualDesc': 'Use values returned by /whoami in Telegram',
   'ext.step2.codeTitle': 'Enter /bind_lobby Verification Code',
@@ -514,8 +512,9 @@ export const en = {
     '⚠️ Sent to IDE, but conversation did not enter running state yet (<code>{detail}</code>).\nMake sure the Antigravity chat panel is open or check <code>daemon.log</code>.',
   'bot.prompt.ack': '⏳ Sent to Antigravity IDE, waiting for Agent reply...',
   'bot.prompt.sendFail': '❌ Failed to send to Antigravity IDE: <code>{err}</code>',
-  'bot.photo.withCaption': '[Telegram Photo] Please read the image file with read_file first: {path}\n\nUser caption: {caption}',
-  'bot.photo.noCaption': '[Telegram Photo] Please read the image file with read_file and respond: {path}',
+  'bot.photo.withCaption':
+    '[Telegram Photo]\nPlease read the image file with read_file first: {path}\n\n---\n[User Input]\n{caption}',
+  'bot.photo.noCaption': '[Telegram Photo]\nPlease read the image file with read_file and respond: {path}',
   'bot.photo.ack': '🖼️ Photo downloaded locally and sent to conversation',
   'bot.photo.fail': '❌ Failed to receive photo: <code>{err}</code>',
   'bot.reply.truncated': '\n\n…(content too long — full reply attached below)',

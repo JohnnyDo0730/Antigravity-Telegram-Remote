@@ -705,9 +705,9 @@ export async function openControlMenu(
       action: 'toggleNotifyOnce'
     },
     {
-      label: isPaused ? t(locale, 'ext.menu.resumeLabel') : t(locale, 'ext.menu.pauseLabel'),
-      description: isPaused ? t(locale, 'ext.menu.resumeDesc') : t(locale, 'ext.menu.pauseDesc'),
-      action: 'toggleService'
+      label: t(locale, 'ext.menu.langLabel'),
+      description: t(locale, 'ext.menu.langDesc', { current: currentLangLabel }),
+      action: 'selectLanguage'
     },
     {
       label: t(locale, 'ext.menu.step1Label'),
@@ -740,11 +740,6 @@ export async function openControlMenu(
       action: 'test'
     },
     {
-      label: t(locale, 'ext.menu.langLabel'),
-      description: t(locale, 'ext.menu.langDesc', { current: currentLangLabel }),
-      action: 'selectLanguage'
-    },
-    {
       label: t(locale, 'ext.menu.settingsLabel'),
       description: t(locale, 'ext.menu.settingsDesc'),
       action: 'openSettings'
@@ -755,6 +750,11 @@ export async function openControlMenu(
         ? t(locale, 'ext.menu.logOnlineDesc', { pid: status.pid, windows: status.connectedWindows })
         : t(locale, 'ext.menu.logOfflineDesc'),
       action: 'openLog'
+    },
+    {
+      label: isPaused ? t(locale, 'ext.menu.resumeLabel') : t(locale, 'ext.menu.pauseLabel'),
+      description: isPaused ? t(locale, 'ext.menu.resumeDesc') : t(locale, 'ext.menu.pauseDesc'),
+      action: 'toggleService'
     },
     {
       label: t(locale, 'ext.menu.restartLabel'),

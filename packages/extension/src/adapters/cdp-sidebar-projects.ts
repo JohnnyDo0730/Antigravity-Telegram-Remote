@@ -175,6 +175,10 @@ function uriToFsPath(uri?: string): string | undefined {
       return undefined;
     }
   }
+  // Reject non-file URI schemes (e.g. vscode-remote://, https://, untitled:) so they are never treated as local paths
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+    return undefined;
+  }
   return trimmed;
 }
 

@@ -99,25 +99,23 @@ export const zhTW: I18nDictionary = {
   'ext.lang.switched': '🌐 顯示語言已切換為：{label}（IDE 與 Telegram 已同步更新）。',
 
   // Extension: Setup Guide & Step 1 / 2 / 3
-  'ext.guide.title': 'Telegram 群組與 Bot 前置設定指南（4 步驟）',
+  'ext.guide.title': 'Telegram 群組與 Bot 前置設定指南（3 步驟）',
   'ext.guide.botFallback': '你的 Bot',
   'ext.guide.detail':
-    '1. 前往 @BotFather 關閉群組隱私模式：\n' +
-    '   傳送 /setprivacy → 選擇 {botRef} → 選 Disable（否則 Bot 在 Topic 裡讀不到一般對話訊息）。\n\n' +
-    '2. 建立一個私人 Telegram 群組並開啟「話題 (Topics)」：\n' +
+    '1. 建立一個私人 Telegram 群組並開啟「話題 (Topics)」：\n' +
     '   群組設定 → 開啟「話題 / Topics」（建議順便將群組靜音，需要提醒時再用 /notify）。\n\n' +
-    '3. 將 {botRef} 加入群組並設為管理員：\n' +
-    '   至少勾選「管理話題 (Manage Topics)」權限，Bot 才能自動建立、改名與刪除對話 Topic。\n\n' +
-    '4. 進入想當作 #Control Lobby（控制大廳）的話題（例如 General 或專用話題）：\n' +
+    '2. 將 {botRef} 加入群組並設為管理員：\n' +
+    '   至少勾選「管理話題 (Manage Topics)」權限，Bot 才能自動建立、改名與刪除對話 Topic（設為管理員後會自動允許讀取一般訊息，無需額外調整 @BotFather 隱私模式）。\n\n' +
+    '3. 進入想當作 #Control Lobby（控制大廳）的話題（例如 General 或專用話題）：\n' +
     '   輸入 /bind_lobby 取得 6 位數驗證碼，再回到 IDE 點選 Step 2 輸入即完成綁定！',
 
   'ext.step1.title': 'Step 1/3: 設定 Telegram Bot Token',
   'ext.step1.promptExisting': '請輸入新的 Bot Token（留空按 Enter 可維持現有設定）',
-  'ext.step1.promptNew': '請輸入從 @BotFather 取得的 Bot Token（記得關閉 /setprivacy 並開啟群組 Topics）',
+  'ext.step1.promptNew': '請輸入從 @BotFather 取得的 Bot Token（群組開啟 Topics 並將 Bot 設為管理員即可）',
   'ext.step1.emptyWarn': '未輸入 Bot Token。',
   'ext.step1.progress': '正在驗證 Bot Token 並啟動 Bot...',
   'ext.step1.success':
-    '✅ Bot @{username} 已上線！請先確認群組已開啟「話題 (Topics)」、已將 Bot 加群並設為管理員（管理話題權限），且在 @BotFather 已關閉 /setprivacy，接著在大廳發送 /bind_lobby 並點選 Step 2。',
+    '✅ Bot @{username} 已上線！請確認群組已開啟「話題 (Topics)」並已將 Bot 加群設為管理員（管理話題權限），接著在大廳發送 /bind_lobby 並點選 Step 2。',
   'ext.step1.btnGuide': '查看群組設定指南',
   'ext.step1.fail': '❌ Bot Token 驗證失敗：{err}',
 
@@ -129,7 +127,7 @@ export const zhTW: I18nDictionary = {
   'ext.step2.optCodePending': '🟢 已偵測到待驗證碼',
   'ext.step2.optCodeHint': '先在 Telegram 大廳發送 /bind_lobby',
   'ext.step2.optGuideLabel': '$(book) 查看 Telegram 群組與 Bot 前置設定指南',
-  'ext.step2.optGuideDesc': '開啟 Topics、將 Bot 設為管理員（管理話題）、關閉 /setprivacy',
+  'ext.step2.optGuideDesc': '開啟 Topics、將 Bot 設為管理員（管理話題）、綁定控制大廳',
   'ext.step2.optManualLabel': '$(edit) 手動輸入 Chat ID / Username / User ID',
   'ext.step2.optManualDesc': '可透過在 Telegram 發送 /whoami 取得',
   'ext.step2.codeTitle': '輸入 /bind_lobby 驗證碼',
@@ -513,8 +511,9 @@ export const zhTW: I18nDictionary = {
     '⚠️ 已送出至 IDE，但對話尚未進入執行狀態（<code>{detail}</code>）。\n請確認 Antigravity 對話面板已開啟，或檢查 <code>daemon.log</code>。',
   'bot.prompt.ack': '⏳ 已送出至 Antigravity IDE，等待 Agent 回覆中...',
   'bot.prompt.sendFail': '❌ 傳送至 Antigravity IDE 失敗：<code>{err}</code>',
-  'bot.photo.withCaption': '[Telegram 圖片] 請先使用 read_file 檢視這張圖片：{path}\n\n用戶說明：{caption}',
-  'bot.photo.noCaption': '[Telegram 圖片] 請使用 read_file 檢視這張圖片並回應：{path}',
+  'bot.photo.withCaption':
+    '[Telegram 圖片]\n請先使用 read_file 檢視這張圖片：{path}\n\n---\n[用戶輸入]\n{caption}',
+  'bot.photo.noCaption': '[Telegram 圖片]\n請使用 read_file 檢視這張圖片並回應：{path}',
   'bot.photo.ack': '🖼️ 已下載圖片至本機並送入對話',
   'bot.photo.fail': '❌ 接收圖片失敗：<code>{err}</code>',
   'bot.reply.truncated': '\n\n…（內容過長，完整回覆已附檔於下方）',

@@ -736,7 +736,9 @@ export function extractWorkspaceVotesFromTranscript(
                 }
               };
               collectMatches(homePathRegex);
-              collectMatches(winDrivePathRegex);
+              if (process.platform === 'win32' || isWindowsAbsolutePath(homeDir)) {
+                collectMatches(winDrivePathRegex);
+              }
             }
           }
         }

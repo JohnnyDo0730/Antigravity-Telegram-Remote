@@ -1005,9 +1005,15 @@ export class TelegramBotEngine {
       try {
         const savedPath = await this.downloadTelegramFile(best.file_id, topic.conversationId, 'jpg');
         const caption = (ctx.message.caption || '').trim();
-        const prompt = caption
+        let prompt = caption
           ? this.tr('bot.photo.withCaption', { path: savedPath, caption })
           : this.tr('bot.photo.noCaption', { path: savedPath });
+
+        const pendingRemoteNote = this.pendingRemoteNoteByTopic.get(threadId);
+        if (pendingRemoteNote && Date.now() - pendingRemoteNote.createdAt < 5 * 60_000) {
+          this.pendingRemoteNoteByTopic.delete(threadId);
+          prompt = `${pendingRemoteNote.text}\n\n${prompt}`;
+        }
 
         await this.forwardUserPromptToIde(topic, prompt, this.tr('bot.photo.ack'));
       } catch (err) {
