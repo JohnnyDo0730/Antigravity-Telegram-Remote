@@ -1,6 +1,6 @@
 # Antigravity-Telegram-Remote (`Agy-TGR`)
 
-[![Open VSX Version](https://img.shields.io/open-vsx/v/johnnydo/antigravity-telegram-remote?label=Open%20VSX)](https://open-vsx.org/extension/johnnydo/antigravity-telegram-remote)
+[![Open VSX Version](https://img.shields.io/open-vsx/v/JohnnyDo0730/antigravity-telegram-remote?label=Open%20VSX)](https://open-vsx.org/extension/JohnnyDo0730/antigravity-telegram-remote)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20macOS-informational)](https://github.com/JohnnyDo0730/Antigravity-Telegram-Remote)
 

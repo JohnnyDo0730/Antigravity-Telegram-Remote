@@ -804,7 +804,7 @@ export async function openControlMenu(
     case 'openSettings':
       await vscode.commands.executeCommand(
         'workbench.action.openSettings',
-        '@ext:johnnydo.antigravity-telegram-remote'
+        '@ext:JohnnyDo0730.antigravity-telegram-remote'
       );
       break;
     case 'openLog':
