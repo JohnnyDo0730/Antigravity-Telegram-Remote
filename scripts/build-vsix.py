@@ -17,17 +17,52 @@ VERSION = pkg["version"]
 PUBLISHER = pkg["publisher"]
 DISPLAY_NAME = pkg["displayName"]
 DESCRIPTION = pkg["description"]
+ICON_REL = (pkg.get("icon") or "").replace("\\", "/").lstrip("./")
 OUT_VSIX = os.path.join(DIST_DIR, f"{NAME}-{VERSION}.vsix")
 
-CONTENT_TYPES = """<?xml version="1.0" encoding="utf-8"?>
+REPO_URL = "https://github.com/JohnnyDo0730/Antigravity-Telegram-Remote"
+REPO_BLOB_BASE = f"{REPO_URL}/blob/main"
+REPO_RAW_BASE = "https://raw.githubusercontent.com/JohnnyDo0730/Antigravity-Telegram-Remote/main"
+
+README_PATH = os.path.join(ROOT_DIR, "README.md")
+LICENSE_PATH = os.path.join(ROOT_DIR, "LICENSE")
+HAS_README = os.path.exists(README_PATH)
+HAS_LICENSE = os.path.exists(LICENSE_PATH)
+
+LICENSE_OVERRIDE = (
+    '\n  <Override PartName="/extension/LICENSE" ContentType="text/plain"/>'
+    if HAS_LICENSE
+    else ""
+)
+
+CONTENT_TYPES = f"""<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension=".json" ContentType="application/json"/>
   <Default Extension=".js" ContentType="application/javascript"/>
   <Default Extension=".map" ContentType="application/json"/>
   <Default Extension=".md" ContentType="text/markdown"/>
-  <Default Extension=".vsixmanifest" ContentType="text/xml"/>
+  <Default Extension=".png" ContentType="image/png"/>
+  <Default Extension=".vsixmanifest" ContentType="text/xml"/>{LICENSE_OVERRIDE}
 </Types>
 """
+
+ICON_METADATA = f"\n    <Icon>extension/{ICON_REL}</Icon>" if ICON_REL else ""
+LICENSE_METADATA = "\n    <License>extension/LICENSE</License>" if HAS_LICENSE else ""
+ICON_ASSET = (
+    f'\n    <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/{ICON_REL}" Addressable="true" />'
+    if ICON_REL
+    else ""
+)
+README_ASSET = (
+    '\n    <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />'
+    if HAS_README
+    else ""
+)
+LICENSE_ASSET = (
+    '\n    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE" Addressable="true" />'
+    if HAS_LICENSE
+    else ""
+)
 
 VSIX_MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
@@ -35,14 +70,19 @@ VSIX_MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
     <Identity Language="en-US" Id="{NAME}" Version="{VERSION}" Publisher="{PUBLISHER}" />
     <DisplayName>{DISPLAY_NAME}</DisplayName>
     <Description xml:space="preserve">{DESCRIPTION}</Description>
-    <Categories>Other</Categories>
+    <Categories>Other</Categories>{ICON_METADATA}{LICENSE_METADATA}
+    <Properties>
+      <Property Id="Microsoft.VisualStudio.Services.Links.Source" Value="{REPO_URL}" />
+      <Property Id="Microsoft.VisualStudio.Services.Links.Getstarted" Value="{REPO_URL}#readme" />
+      <Property Id="Microsoft.VisualStudio.Services.Links.Support" Value="{REPO_URL}/issues" />
+    </Properties>
   </Metadata>
   <Installation>
     <InstallationTarget Id="Microsoft.VisualStudio.Code"/>
   </Installation>
   <Dependencies/>
   <Assets>
-    <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />{ICON_ASSET}{README_ASSET}{LICENSE_ASSET}
   </Assets>
 </PackageManifest>
 """
@@ -56,6 +96,8 @@ required_files = [
     ("dist/extension.js", os.path.join(EXT_DIR, "dist", "extension.js")),
     ("dist/daemon.js", os.path.join(EXT_DIR, "dist", "daemon.js")),
 ]
+if ICON_REL:
+    required_files.append((ICON_REL, os.path.join(EXT_DIR, *ICON_REL.split("/"))))
 
 optional_files = [
     ("dist/cdp-prompt-input.js", os.path.join(EXT_DIR, "dist", "cdp-prompt-input.js")),
@@ -78,10 +120,24 @@ for rel, abs_path in required_files:
     if not os.path.exists(abs_path):
         raise FileNotFoundError(f"Missing build artifact: {abs_path}. Run `npm run build` first.")
 
+def format_packaged_readme(raw_md: str) -> str:
+    return (
+        raw_md.replace('src="example/', f'src="{REPO_RAW_BASE}/example/')
+        .replace("](README.zh-TW.md)", f"]({REPO_BLOB_BASE}/README.zh-TW.md)")
+        .replace("](README.zh-CN.md)", f"]({REPO_BLOB_BASE}/README.zh-CN.md)")
+        .replace("](LICENSE)", f"]({REPO_BLOB_BASE}/LICENSE)")
+    )
+
+
 with zipfile.ZipFile(OUT_VSIX, "w", zipfile.ZIP_DEFLATED) as zf:
     zf.writestr("[Content_Types].xml", CONTENT_TYPES)
     zf.writestr("extension.vsixmanifest", VSIX_MANIFEST)
     zf.writestr("extension/package.json", json.dumps(packaged_pkg, indent=2))
+    if HAS_README:
+        with open(README_PATH, "r", encoding="utf-8") as f:
+            zf.writestr("extension/README.md", format_packaged_readme(f.read()))
+    if HAS_LICENSE:
+        zf.write(LICENSE_PATH, "extension/LICENSE")
     for nls_path in sorted(glob.glob(os.path.join(EXT_DIR, "package.nls*.json"))):
         zf.write(nls_path, f"extension/{os.path.basename(nls_path)}")
     for rel, abs_path in required_files:

@@ -4,6 +4,23 @@
   "description": "Remote control Antigravity IDE conversations via Telegram Supergroup Forum Topics.",
   "version": "0.7.1",
   "publisher": "johnnydo",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JohnnyDo0730/Antigravity-Telegram-Remote.git"
+  },
+  "homepage": "https://github.com/JohnnyDo0730/Antigravity-Telegram-Remote#readme",
+  "bugs": {
+    "url": "https://github.com/JohnnyDo0730/Antigravity-Telegram-Remote/issues"
+  },
+  "keywords": [
+    "antigravity",
+    "telegram",
+    "remote",
+    "forum-topics",
+    "ai-agent"
+  ],
   "engines": {
     "vscode": "^1.85.0"
   },
